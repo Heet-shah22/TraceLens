@@ -80,6 +80,7 @@ small, .faint { font-size: 12px; color: var(--sub); }
 .wrap { overflow-wrap: anywhere; white-space: pre-wrap; }
 .panel {
   min-width: 0;
+  max-width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 13px;

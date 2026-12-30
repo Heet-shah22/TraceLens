@@ -103,10 +103,19 @@ def fit_and_score(
     )
 
     if mode == 'off' or len(events) < minimum:
+        if train_matrix is not None and len(train_matrix) < minimum and mode != 'off':
+            raise ValueError(f'Historical baseline requires at least {minimum} rows (received {len(train_matrix)}).')
         return model
 
     x, raw_arr = _transform_matrix(raw_rows, mode, return_raw=True)
-    base = train_matrix if train_matrix is not None and len(train_matrix) >= minimum else x
+    if train_matrix is not None:
+        if train_matrix.ndim != 2 or len(train_matrix) < minimum:
+            raise ValueError(f'Historical baseline requires at least {minimum} rows (received {len(train_matrix) if train_matrix.ndim == 2 else 0}).')
+        if train_matrix.shape[1] != x.shape[1]:
+            raise ValueError(f'Historical baseline feature count mismatch: expected {x.shape[1]}, received {train_matrix.shape[1]}.')
+        base = train_matrix
+    else:
+        base = x
 
     if mode == 'robust_zscore':
         med = np.median(base, axis=0)
@@ -201,9 +210,10 @@ def fit_and_score(
 
 
 def compute_feedback(events: list[dict[str, Any]], reviews: dict[str, str]) -> dict[str, Any]:
-    """Compute live reviewed precision/FP stats from analyst Confirmed/Benign dispositions."""
+    """Compute live reviewed precision/FP stats and noisy-detector warnings from dispositions."""
     by_detector: dict[str, Counter[str]] = {}
     totals = Counter()
+    benign_sigs: Counter[tuple[str, str, str]] = Counter()
     for e in events:
         if not e.get('risk'):
             continue
@@ -212,11 +222,17 @@ def compute_feedback(events: list[dict[str, Any]], reviews: dict[str, str]) -> d
         detectors = list(e.get('rules', [])) + (['ML'] if e.get('ml') else [])
         for d in detectors:
             by_detector.setdefault(d, Counter())[disp] += 1
+            if disp == 'Benign':
+                benign_sigs[(d, e.get('ip', ''), e.get('user', ''))] += 1
     rows = []
+    noisy_detectors = []
     for d in sorted(by_detector):
         c = by_detector[d]
         tp, fp, open_n = c['Confirmed'], c['Benign'], c['Open']
         reviewed = tp + fp
+        fpr_val = round(fp / reviewed, 4) if reviewed else None
+        if reviewed >= 5 and fpr_val is not None and fpr_val >= 0.5:
+            noisy_detectors.append(dict(detector=d, benign=fp, reviewed=reviewed, false_positive_rate=fpr_val))
         rows.append(dict(
             detector=d,
             confirmed=tp,
@@ -224,14 +240,20 @@ def compute_feedback(events: list[dict[str, Any]], reviews: dict[str, str]) -> d
             open=open_n,
             reviewed=reviewed,
             reviewed_precision=round(tp / reviewed, 4) if reviewed else None,
-            false_positive_rate=round(fp / reviewed, 4) if reviewed else None,
+            false_positive_rate=fpr_val,
         ))
+    suppressed_patterns = [
+        dict(detector=d, ip=ip, user=user, count=n)
+        for (d, ip, user), n in benign_sigs.most_common(12)
+    ]
     return dict(
         confirmed=totals['Confirmed'],
         benign=totals['Benign'],
         open=totals['Open'],
         reviewed=totals['Confirmed'] + totals['Benign'],
         detectors=rows,
+        noisy_detectors=noisy_detectors,
+        benign_patterns=suppressed_patterns,
     )
 
 

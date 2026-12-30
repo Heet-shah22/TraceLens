@@ -47,16 +47,19 @@ See [DETECTION_RULES.md](DETECTION_RULES.md) for exact windows, scoring formulas
 
 **Preserved within-case baseline (`seeds 31–35`, 10,030 events, 330 labeled positives):** Rules `R1`–`R6` scored `TP=180, FP=100` (F1 `0.590`). Adding all within-case Isolation Forest alerts raised FP to `187` with **zero recall gain** (F1 `0.516`).
 
-**Independent held-out study (`train seeds 101–103`, 5,760 clean benign → `test seeds 201–205`, 10,090 unseen events, 390 positives, 40 incidents):**
+**Independent held-out study (`train seeds 101–103`, 5,820 clean benign events on days 0–2 → `test seeds 201–205`, 10,090 unseen events on days 21–25, 390 positives, 40 incidents; 0 exact record overlaps, 0 timestamp overlaps):**
 
 | Method | TP | FP | Precision | Event Recall | Incident Recall | F1 | FPR |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Rules (R1-R6)` | 200 | 100 | 66.7% | 51.3% | **100.0% (40/40)** | **0.580** | 1.0% |
-| `Rules (R1-R12)` | 280 | 846 | 24.9% | **71.8%** | **100.0% (40/40)** | 0.369 | 8.7% |
-| `IForest v1 (within-case)` | 81 | 74 | 52.3% | 20.8% | 70.0% (28/40) | 0.297 | 0.8% |
-| `IForest v1 (historical)` | **186** | 150 | 55.4% | **47.7%** | **87.5% (35/40)** | **0.512** | 1.6% |
-| `IForest v2 (historical)` | 5 | 145 | 3.3% | 1.3% | 12.5% (5/40) | 0.019 | 1.5% |
-| `Robust Z-Score (historical)` | 30 | **29** | 50.9% | 7.7% | 75.0% (30/40) | 0.134 | **0.3%** |
+| `Rules (R1-R12)` (UTC) | 280 | 589 | 32.2% | **71.8%** | **100.0% (40/40)** | 0.445 | 6.1% |
+| `Rules (R1-R12 shift IST)` | 240 | 400 | 37.5% | 61.5% | **100.0% (40/40)** | 0.466 | 4.1% |
+| `IForest v1 (within-case)` | 81 | 74 | 52.3% | 20.8% | 60.0% (24/40) | 0.297 | 0.8% |
+| `IForest v1 (historical)` | 43 | 117 | 26.9% | 11.0% | 82.5% (33/40) | 0.156 | 1.2% |
+| `IForest v2 (historical)` | 133 | 145 | 47.8% | 34.1% | **87.5% (35/40)** | 0.398 | 1.5% |
+| `Robust Z-Score (historical)` | 30 | **25** | 54.6% | 7.7% | 75.0% (30/40) | 0.135 | **0.3%** |
+| `Union (R1-R6 + IFv2 hist)` | 210 | 195 | 51.9% | 53.9% | **100.0% (40/40)** | 0.528 | 2.0% |
+| `Both (R1-R6 & IFv2 hist)` | 123 | 50 | **71.1%** | 31.5% | 87.5% (35/40) | 0.437 | 0.5% |
 
 Full confusion matrices, feature-dilution analysis, and reproduction steps: [MACHINE_LEARNING.md](MACHINE_LEARNING.md).
 
@@ -66,10 +69,10 @@ Measured on Windows 11 64-bit, Python `3.12.10`, scikit-learn `1.9.1`. Includes 
 
 | Events | Payload Bytes | Median (s) | Events/s | Peak Python Heap |
 | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 110,488 | 0.2689 | 3,719 | 2.19 MiB |
-| 10,000 | 1,113,725 | 0.7693 | 12,999 | 16.35 MiB |
-| 25,000 | 2,785,683 | 1.4592 | 17,133 | 40.20 MiB |
-| 50,000 | 5,572,371 | 3.6309 | 13,771 | 79.88 MiB |
+| 1,000 | 110,488 | 0.2671 | 3,744 | 2.27 MiB |
+| 10,000 | 1,113,725 | 0.6345 | 15,760 | 16.26 MiB |
+| 25,000 | 2,785,683 | 2.8546 | 8,758 | 40.29 MiB |
+| 50,000 | 5,572,371 | 3.9654 | 12,609 | 79.97 MiB |
 
 In back-to-back A/B testing on 50,000 events, optimization lowered median runtime from `5.0016 s` (`1fc0fee`) to **`2.9172 s`** (vs `3.9701 s` for `1e693b8` in the same session). Details: [BENCHMARKS.md](BENCHMARKS.md).
 

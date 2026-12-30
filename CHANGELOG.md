@@ -2,7 +2,23 @@
 
 All notable changes to TraceLens are documented here. Commit `1e693b8` is preserved verbatim on `main`.
 
-## [Unreleased — develop branch]
+## [Unreleased — fix/review-findings-and-upgrades]
+
+### Fixed
+- **Independent `R6` sliding window**: Gave `R6` its own `r6_attempts` deque and `r6_names` counter so shorter, equal, and longer `r6_window` durations behave accurately relative to `r1_window`.
+- **Strict historical ML baseline validation**: `fit_and_score()` now raises `ValueError` for `<64` rows or mismatched feature dimensions instead of silently falling back to within-case fitting while reporting `held-out`.
+- **ML evaluation rigor (`tools/evaluate_ml.py`)**: Corrected training count (`5,820` events, computed dynamically), strictly time-separated training (days 0–2) from unseen future evaluation (days 21–25) with **0 exact record overlaps and 0 timestamp overlaps**, and replaced estimated `dt1 * 0.15` latency with direct `perf_counter()` timing.
+- **Backup isolated-restore bug (`tools/backup.py`)**: Fixed duplicate `ok` keyword argument in `restore_backup_isolated()`.
+- **Real OS process restart test**: Replaced simulated session-clear-only verification with a live subprocess `server.launch` stop/restart/login persistence test.
+
+### Added
+- **Per-case access permissions (ACL)**: Added `cases.restricted` + `case_acl` table with idempotent migration, admin ACL API (`/api/cases/{cid}/access`), enforcement across all case endpoints, and UI ACL editor in Cases.
+- **Shift-aware & timezone-aware `R7`**: Added `r7_tz_offset` (minutes from UTC) and `r7_workdays_only` weekend flagging; IST-aligned `R7` cut `R1`–`R12` false positives from `589 → 400`.
+- **Analyst feedback insights**: Flagged noisy detectors (`reviewed >= 5`, `FPR >= 50%`) and recurring benign `(detector, ip, user)` signatures in ML Analytics.
+- **In-app verified backups & isolated restore**: Added admin endpoints (`/api/admin/backups`, `/verify`, `/restore-isolated`) and **Vault backups** panel inside Team.
+- **Investigation workflow**: Added atomic bulk review (`/api/cases/{cid}/bulk-review`), Copy SHA-256 button in Evidence Locker, and full **13×9 (117 checks) responsive Playwright matrix**.
+
+## [93b6424] — Merged PR #1 on `main` (Published Release)
 
 ### Added
 - **Detection engine (`R7`–`R12` & custom rules)**: Opt-in off-hours authentication (`R7`), multi-source account authentication (`R8`), repeated access denials (`R9`), unusual request burst (`R10`), abnormal authentication velocity (`R11`), high-impact account creation/MFA changes (`R12`), safe literal user-defined defensive rules (`C1`–`C16`), exact normalized deduplication tracking, contextual MITRE ATT&CK metadata, and Union-Find cross-file incident clustering.
