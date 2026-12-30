@@ -283,6 +283,116 @@ class ExtendedApiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_backup(self.db_path, Path(TMP.name) / 'OneDrive' / 'bad')
 
+    def test_migration_from_original_schema(self):
+        old_db = Path(TMP.name) / 'legacy_1e693b8.sqlite3'
+        conn = sqlite3.connect(old_db)
+        try:
+            conn.executescript("""
+                CREATE TABLE users(name TEXT PRIMARY KEY, role TEXT NOT NULL, salt BLOB NOT NULL, wrapped BLOB NOT NULL, enabled INTEGER NOT NULL DEFAULT 1);
+                CREATE TABLE cases(id TEXT PRIMARY KEY, label BLOB NOT NULL, created TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0, snapshot BLOB NOT NULL);
+                CREATE TABLE sources(id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), original BLOB NOT NULL);
+                CREATE TABLE reviews(case_id TEXT NOT NULL REFERENCES cases(id), event_id TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(case_id,event_id));
+                CREATE TABLE notes(id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), payload BLOB NOT NULL);
+                CREATE TABLE ledger(seq INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT REFERENCES cases(id), at TEXT NOT NULL, entry BLOB NOT NULL, previous TEXT NOT NULL, digest TEXT NOT NULL);
+            """)
+            key = os.urandom(32)
+            raw = b'timestamp,ip,user,action,status\n1700000000,192.0.2.1,alice,login,success\n'
+            events = parse('legacy.csv', raw, 'F01')[0]
+            analyze(events)
+            sha = v.digest(raw)
+            snap_open = dict(id='legopen', name='Legacy Open', count=1, demo=False, created=v.utc(),
+                             sources=[dict(id='F01', name='legacy.csv', format='CSV', count=1, rejected=0, errors=[], size=len(raw), sha256=sha)],
+                             events=events, model=dict(enabled=False, threshold=None, features=[]), year=2026, offset=0)
+            snap_closed = dict(snap_open, id='legclos', name='Legacy Closed')
+            conn.execute('INSERT INTO cases(id,label,created,closed,snapshot) VALUES (?,?,?,?,?)',
+                         ('legopen', v.pack(key, 'label:legopen', {'name': 'Legacy Open', 'count': 1, 'demo': False}), v.utc(), 0, v.pack(key, 'case:legopen', snap_open)))
+            conn.execute('INSERT INTO cases(id,label,created,closed,snapshot) VALUES (?,?,?,?,?)',
+                         ('legclos', v.pack(key, 'label:legclos', {'name': 'Legacy Closed', 'count': 1, 'demo': False}), v.utc(), 1, v.pack(key, 'case:legclos', snap_closed)))
+            conn.execute('INSERT INTO sources(id,case_id,original) VALUES (?,?,?)', ('legopenF01', 'legopen', v.seal(key, 'legopenF01', raw)))
+            conn.commit()
+        finally:
+            conn.close()
+
+        v.init(old_db)
+        with v.connect(old_db) as db:
+            rows = {r['id']: (r['closed'], r['status']) for r in db.execute('SELECT id,closed,status FROM cases')}
+            self.assertEqual(rows['legopen'], (0, 'Open'))
+            self.assertEqual(rows['legclos'], (1, 'Closed'))
+            blob = db.execute('SELECT original FROM sources WHERE id=?', ('legopenF01',)).fetchone()[0]
+            self.assertEqual(v.digest(v.unseal(key, 'legopenF01', blob)), sha)
+
+    def test_restart_persistence_and_backup_restore_integrity(self):
+        orig_db = main.DB
+        orig_sessions = dict(main.sessions)
+        try:
+            iso_db = Path(TMP.name) / 'iso_live.sqlite3'
+            restore_db = Path(TMP.name) / 'iso_restored.sqlite3'
+            backup_root = Path(TMP.name) / 'iso_backups'
+            main.DB = iso_db
+            main.sessions.clear()
+            v.init(iso_db)
+
+            c1 = _client()
+            cred = dict(name='persister', password='isolated persistence passphrase')
+            self.assertEqual(c1.post('/api/auth/setup', json=cred).status_code, 200)
+            cid = c1.post('/api/cases', json={'demo': True}).json()['id']
+            self.assertEqual(c1.post(f'/api/cases/{cid}', json={'op': 'bookmark', 'event': 'F02:26'}).status_code, 200)
+            self.assertEqual(c1.post(f'/api/cases/{cid}', json={'op': 'note', 'event': 'F02:26', 'text': 'cross-file verified'}).status_code, 200)
+            before_sha = c1.get(f'/api/cases/{cid}/source/F05/verify').json()['sha256']
+            before_case = c1.get(f'/api/cases/{cid}').json()
+            self.assertEqual(before_case['count'], 2319)
+            self.assertEqual(before_case['analytics']['unique_ips'], 87)
+            self.assertEqual(before_case['summary']['flagged'], 73)
+            f02_26 = next(e for e in before_case['events'] if e['id'] == 'F02:26')
+            self.assertEqual(f02_26['context'], ['F05:1', 'F05:2', 'F05:3'])
+
+            # Simulate server restart by clearing in-memory sessions
+            main.sessions.clear()
+            self.assertEqual(c1.get(f'/api/cases/{cid}').status_code, 401)
+            c2 = _client()
+            self.assertEqual(c2.post('/api/auth/login', json=cred).status_code, 200)
+            after_restart = c2.get(f'/api/cases/{cid}').json()
+            self.assertIn('F02:26', after_restart['bookmarks'])
+            self.assertEqual(after_restart['notes'][0]['text'], 'cross-file verified')
+
+            # Create verified online backup and restore into an isolated path
+            backup_file = run_backup(iso_db, backup_root)
+            restore_db.write_bytes(backup_file.read_bytes())
+            main.DB = restore_db
+            main.sessions.clear()
+            c3 = _client()
+            self.assertEqual(c3.post('/api/auth/login', json=cred).status_code, 200)
+            restored_case = c3.get(f'/api/cases/{cid}').json()
+            self.assertIn('F02:26', restored_case['bookmarks'])
+            self.assertEqual(restored_case['notes'][0]['text'], 'cross-file verified')
+            after_sha = c3.get(f'/api/cases/{cid}/source/F05/verify').json()['sha256']
+            self.assertEqual(before_sha, after_sha)
+            self.assertTrue(c3.get(f'/api/cases/{cid}/manifest').json()['all_integrity_ok'])
+        finally:
+            main.DB = orig_db
+            main.sessions.clear()
+            main.sessions.update(orig_sessions)
+
+    def test_historical_ml_baseline_disjoint(self):
+        import numpy as np
+        # Clean synthetic normal matrix (100 rows, 9 features) separate from test events
+        rng = np.random.default_rng(7)
+        train = np.column_stack([
+            np.log1p(rng.integers(1, 5, size=100)),
+            np.log1p(rng.integers(1, 5, size=100)),
+            np.log1p(rng.integers(1, 3, size=100)),
+            np.log1p(rng.integers(20, 40, size=100)),
+            np.log1p(rng.integers(1, 3, size=100)),
+            np.zeros(100),
+            np.log1p(np.ones(100)),
+            np.sin(rng.uniform(0, 2 * np.pi, size=100)),
+            np.cos(rng.uniform(0, 2 * np.pi, size=100)),
+        ])
+        events = sum([parse(n, b, f'F{i:02}', 0, 2026)[0] for i, (n, b) in enumerate(samples(), 1)], [])
+        model = analyze(events, {'ml_mode': 'iforest_v1'}, train_matrix=train)
+        self.assertTrue(model['enabled'])
+        self.assertEqual(model['reference'], 'held-out')
+
 
 if __name__ == '__main__':
     unittest.main()

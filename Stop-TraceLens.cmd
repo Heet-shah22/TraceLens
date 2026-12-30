@@ -17,9 +17,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  } catch {}" ^
   "  Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue" ^
   "};" ^
-  "$extras = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*TraceLens*server.launch*' -or ($_.CommandLine -like '*-m server.launch*' -and $_.ExecutablePath -like '*TraceLens*') };" ^
-  "foreach ($p in $extras) {" ^
-  "  try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; Write-Host ('Stopped TraceLens PID ' + $p.ProcessId + '.'); $stopped++ } catch {}" ^
+  "if ($stopped -eq 0 -and -not $env:TRACELENS_HOME) {" ^
+  "  $extras = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*TraceLens*server.launch*' -or ($_.CommandLine -like '*-m server.launch*' -and $_.ExecutablePath -like '*TraceLens*') };" ^
+  "  foreach ($p in $extras) {" ^
+  "    try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; Write-Host ('Stopped TraceLens PID ' + $p.ProcessId + '.'); $stopped++ } catch {}" ^
+  "  }" ^
   "};" ^
   "if ($stopped -eq 0) { Write-Host 'No running TraceLens server was found.' }"
 exit /b 0
