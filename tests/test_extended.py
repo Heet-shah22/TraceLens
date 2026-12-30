@@ -553,8 +553,11 @@ class ExtendedApiTests(unittest.TestCase):
         cred = dict(name='procadmin', password='real process restart passphrase')
 
         def start_srv():
-            proc = subprocess.Popen([sys.executable, '-m', 'server.launch'], env=env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # Launch uvicorn directly so the real OS process restart test runs even before ui/out is built (e.g. CI backend step).
+            proc = subprocess.Popen(
+                [sys.executable, '-m', 'uvicorn', 'server.main:app', '--host', '127.0.0.1', '--port', str(port)],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
             deadline = time.monotonic() + 25
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
