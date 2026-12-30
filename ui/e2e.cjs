@@ -259,6 +259,38 @@ async function main() {
     await signin('Sign in');
     await text('Investigation overview').waitFor();
 
+    // Full 13-module x 9-viewport responsive matrix (117 overflow checks)
+    const allModules = ['Overview', 'Cases', 'Log Explorer', 'Findings', 'Timeline', 'Relationships', 'ML Analytics', 'Evidence', 'Notes', 'Reports', 'Audit History', 'Team', 'Settings'];
+    const viewports = [1920, 1440, 1280, 1024, 768, 430, 390, 375, 320];
+    let checkedCells = 0;
+    for (const mod of allModules) {
+      await page.setViewportSize({ width: 1440, height: 920 });
+      await nav(mod);
+      await page.waitForTimeout(180);
+      for (const width of viewports) {
+        await page.setViewportSize({ width, height: 920 });
+        await page.waitForTimeout(80);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+        if (overflow) {
+          const offenders = await page.evaluate(() => [
+            document.documentElement.scrollWidth,
+            window.innerWidth,
+            ...[...document.querySelectorAll('body *')]
+              .filter(x => x.getBoundingClientRect().right > window.innerWidth + 1 && !x.closest('.scroll'))
+              .slice(0, 6)
+              .map(x => [x.tagName, x.getAttribute('class'), Math.round(x.getBoundingClientRect().right)]),
+          ]);
+          console.log('OVERFLOW', mod, width, offenders);
+        }
+        assert(!overflow, `horizontal overflow in ${mod} at ${width}px`);
+        checkedCells++;
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 990 });
+    await nav('Overview');
+    await page.waitForTimeout(200);
+    console.log(`PASS 6: full 13x9 responsive matrix (${checkedCells} module-viewport checks, 0 overflows)`);
+
     assert.equal(failures.length, 0, 'Page errors: ' + failures.join('; '));
     assert.equal(consoleErrors.length, 0, 'Console errors: ' + consoleErrors.join('; '));
     console.log('PASS 5: all 13 modules, cases, upload, search, switch, team, logout/login, zero console errors');

@@ -49,6 +49,59 @@ class ExtendedDetectionTests(unittest.TestCase):
         self.assertEqual(s['levels'], {'Critical': 13, 'High': 36, 'Medium': 7, 'Low': 17})
         self.assertEqual(len({e['ip'] for e in events if e['ip']}), 87)
 
+    def test_r6_independent_window_shorter_equal_longer(self):
+        # 1) Shorter r6_window (60s) than r1_window (300s): 4 accounts spread 30s apart -> span 90s > 60s -> NO R6
+        e_short = _rows([
+            (0, '192.0.2.50', 'u1', 'login', 'failed'),
+            (30, '192.0.2.50', 'u2', 'login', 'failed'),
+            (60, '192.0.2.50', 'u3', 'login', 'failed'),
+            (90, '192.0.2.50', 'u4', 'login', 'failed'),
+        ])
+        analyze(e_short, {'r1_window': 300, 'r6_window': 60, 'r6_accounts': 4})
+        self.assertNotIn('R6', e_short[-1]['rules'])
+        self.assertEqual(e_short[-1]['accounts'], 3)
+
+        # 2) Equal r6_window (300s) and r1_window (300s): 4 accounts within 90s -> R6 triggers
+        e_eq = _rows([
+            (0, '192.0.2.50', 'u1', 'login', 'failed'),
+            (30, '192.0.2.50', 'u2', 'login', 'failed'),
+            (60, '192.0.2.50', 'u3', 'login', 'failed'),
+            (90, '192.0.2.50', 'u4', 'login', 'failed'),
+        ])
+        analyze(e_eq, {'r1_window': 300, 'r6_window': 300, 'r6_accounts': 4})
+        self.assertIn('R6', e_eq[-1]['rules'])
+        self.assertEqual(e_eq[-1]['accounts'], 4)
+
+        # 3) Longer r6_window (600s) than r1_window (60s): 4 accounts spaced 100s apart -> span 300s
+        # Previously broken because R1 evicted failures after 60s; must now trigger R6!
+        e_long = _rows([
+            (0, '192.0.2.50', 'u1', 'login', 'failed'),
+            (100, '192.0.2.50', 'u2', 'login', 'failed'),
+            (200, '192.0.2.50', 'u3', 'login', 'failed'),
+            (300, '192.0.2.50', 'u4', 'login', 'failed'),
+        ])
+        analyze(e_long, {'r1_window': 60, 'r6_window': 600, 'r6_accounts': 4})
+        self.assertIn('R6', e_long[-1]['rules'])
+        self.assertEqual(e_long[-1]['accounts'], 4)
+        self.assertEqual(e_long[-1]['failures'], 1)
+        self.assertEqual(len(e_long[-1]['context']), 3)
+
+    def test_r7_shift_timezone_and_weekend(self):
+        # 2026-08-18 is Tuesday:
+        # 21:00 UTC == 02:30 IST (+330) -> inside IST [0,5) off-hours!
+        # 02:00 UTC == 07:30 IST (+330) -> outside IST [0,5) off-hours!
+        # 2026-08-22 is Saturday 10:00 UTC (15:30 IST) -> flagged only when r7_workdays_only=True
+        raw = json.dumps([
+            dict(timestamp='2026-08-18T02:00:00Z', ip='192.0.2.5', user='alice', action='login', status='success'),
+            dict(timestamp='2026-08-18T21:00:00Z', ip='192.0.2.5', user='alice', action='login', status='success'),
+            dict(timestamp='2026-08-22T10:00:00Z', ip='192.0.2.5', user='alice', action='login', status='success'),
+        ]).encode()
+        events = parse('shift.json', raw, 'F01')[0]
+        analyze(events, {'extended_rules': True, 'r7_start_hour': 0, 'r7_end_hour': 5, 'r7_tz_offset': 330, 'r7_workdays_only': True})
+        self.assertNotIn('R7', events[0]['rules'])
+        self.assertIn('R7', events[1]['rules'])
+        self.assertIn('R7', events[2]['rules'])
+
     def test_r7_off_hours(self):
         # 2026-08-18T02:15:00Z is inside default [0, 5) UTC window; 14:15:00Z is outside
         raw = json.dumps([
@@ -375,7 +428,6 @@ class ExtendedApiTests(unittest.TestCase):
 
     def test_historical_ml_baseline_disjoint(self):
         import numpy as np
-        # Clean synthetic normal matrix (100 rows, 9 features) separate from test events
         rng = np.random.default_rng(7)
         train = np.column_stack([
             np.log1p(rng.integers(1, 5, size=100)),
@@ -392,6 +444,158 @@ class ExtendedApiTests(unittest.TestCase):
         model = analyze(events, {'ml_mode': 'iforest_v1'}, train_matrix=train)
         self.assertTrue(model['enabled'])
         self.assertEqual(model['reference'], 'held-out')
+
+        # Insufficient (<64) or wrong-width baselines must raise ValueError, never silently fall back
+        with self.assertRaises(ValueError):
+            analyze(events, {'ml_mode': 'iforest_v1'}, train_matrix=train[:20])
+        with self.assertRaises(ValueError):
+            analyze(events, {'ml_mode': 'iforest_v1'}, train_matrix=train[:, :5])
+
+    def test_feedback_noisy_detector_and_benign_patterns(self):
+        events = sum([parse(n, b, f'F{i:02}', 0, 2026)[0] for i, (n, b) in enumerate(samples(), 1)], [])
+        analyze(events)
+        r1_events = [e for e in events if 'R1' in e['rules']][:6]
+        reviews = {e['id']: 'Benign' for e in r1_events[:5]}
+        reviews[r1_events[5]['id']] = 'Confirmed'
+        fb = ml_engine.compute_feedback(events, reviews)
+        self.assertTrue(any(n['detector'] == 'R1' and n['false_positive_rate'] >= 0.5 for n in fb['noisy_detectors']))
+        self.assertTrue(len(fb['benign_patterns']) >= 1)
+
+    def test_per_case_acl_and_bulk_review(self):
+        # Create analyst & viewer users
+        analyst_cred = dict(name='acl_analyst', password='acl test analyst passphrase')
+        viewer_cred = dict(name='acl_viewer', password='acl test viewer passphrase')
+        self.a.post('/api/admin', json=dict(analyst_cred, role='analyst'))
+        self.a.post('/api/admin', json=dict(viewer_cred, role='viewer'))
+
+        sec_cid = self.a.post('/api/cases', json={'demo': True, 'name': 'Restricted case'}).json()['id']
+        # Restrict case to nobody except admins
+        r = self.a.post(f'/api/cases/{sec_cid}/access', json={'restricted': True, 'entries': []})
+        self.assertEqual(r.status_code, 200)
+
+        ca = _client()
+        self.assertEqual(ca.post('/api/auth/login', json=analyst_cred).status_code, 200)
+        self.assertNotIn(sec_cid, [x['id'] for x in ca.get('/api/cases').json()])
+        self.assertEqual(ca.get(f'/api/cases/{sec_cid}').status_code, 403)
+        self.assertEqual(ca.get(f'/api/cases/{sec_cid}/report/pdf').status_code, 403)
+
+        # Grant read-only to analyst -> can view & verify, cannot write/download
+        self.assertEqual(
+            self.a.post(f'/api/cases/{sec_cid}/access', json={'restricted': True, 'entries': [{'username': 'acl_analyst', 'access': 'read'}]}).status_code,
+            200,
+        )
+        self.assertEqual(ca.get(f'/api/cases/{sec_cid}').status_code, 200)
+        self.assertEqual(ca.get(f'/api/cases/{sec_cid}/source/F01/verify').status_code, 200)
+        self.assertEqual(ca.post(f'/api/cases/{sec_cid}', json={'op': 'note', 'text': 'nope'}).status_code, 403)
+        self.assertEqual(ca.get(f'/api/cases/{sec_cid}/source/F01/download').status_code, 403)
+
+        # Grant write to analyst -> can bulk-review & download
+        self.assertEqual(
+            self.a.post(f'/api/cases/{sec_cid}/access', json={'restricted': True, 'entries': [{'username': 'acl_analyst', 'access': 'write'}]}).status_code,
+            200,
+        )
+        flagged_ids = [e['id'] for e in ca.get(f'/api/cases/{sec_cid}').json()['events'] if e['risk'] > 0][:3]
+        br = ca.post(f'/api/cases/{sec_cid}/bulk-review', json={'events': flagged_ids, 'disposition': 'Confirmed'})
+        self.assertEqual(br.status_code, 200)
+        self.assertEqual(br.json()['updated'], 3)
+        self.assertEqual(ca.get(f'/api/cases/{sec_cid}/source/F01/download').status_code, 200)
+
+        # Viewer still blocked from restricted case
+        cv = _client()
+        self.assertEqual(cv.post('/api/auth/login', json=viewer_cred).status_code, 200)
+        self.assertEqual(cv.get(f'/api/cases/{sec_cid}').status_code, 403)
+
+    def test_admin_backup_verify_and_isolated_restore(self):
+        orig_backup_dir = os.environ.get('TRACELENS_BACKUP_DIR')
+        try:
+            os.environ['TRACELENS_BACKUP_DIR'] = str(Path(TMP.name) / 'api_backups')
+            created = self.a.post('/api/admin/backups', json={})
+            self.assertEqual(created.status_code, 200)
+            bid = created.json()['id']
+            self.assertTrue(created.json()['ok'])
+
+            listed = self.a.get('/api/admin/backups').json()['backups']
+            self.assertTrue(any(b['id'] == bid for b in listed))
+
+            verified = self.a.post(f'/api/admin/backups/{bid}/verify', json={})
+            self.assertEqual(verified.status_code, 200)
+            self.assertTrue(verified.json()['ok'])
+
+            restored = self.a.post(f'/api/admin/backups/{bid}/restore-isolated', json={})
+            self.assertEqual(restored.status_code, 200)
+            self.assertTrue(restored.json()['ok'])
+            self.assertTrue(restored.json()['restored_isolated'])
+            self.assertTrue(restored.json()['ledger_valid'])
+            self.assertGreaterEqual(restored.json()['verified_sources'], 5)
+            self.assertEqual(restored.json()['failed_sources'], 0)
+        finally:
+            if orig_backup_dir is None:
+                os.environ.pop('TRACELENS_BACKUP_DIR', None)
+            else:
+                os.environ['TRACELENS_BACKUP_DIR'] = orig_backup_dir
+
+    def test_real_process_restart_persistence(self):
+        import socket
+        import subprocess
+        import sys
+        import time
+        import httpx
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(('127.0.0.1', 0))
+            port = s.getsockname()[1]
+
+        url = f'http://127.0.0.1:{port}'
+        headers = {'X-TraceLens': 'local'}
+        env_home = Path(TMP.name) / 'real_proc_home'
+        env_home.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, TRACELENS_HOME=str(env_home), TRACELENS_PORT=str(port), TRACELENS_NO_BROWSER='1')
+        cred = dict(name='procadmin', password='real process restart passphrase')
+
+        def start_srv():
+            proc = subprocess.Popen([sys.executable, '-m', 'server.launch'], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    raise RuntimeError('Server process exited prematurely')
+                try:
+                    r = httpx.get(url + '/api/me', headers=headers, timeout=1.5)
+                    if r.status_code == 200:
+                        return proc
+                except httpx.HTTPError:
+                    time.sleep(0.25)
+            proc.terminate()
+            raise RuntimeError('Server did not become ready in time')
+
+        # Process 1: setup, import demo, bookmark, note, verify SHA-256
+        p1 = start_srv()
+        try:
+            with httpx.Client(base_url=url, headers=headers, timeout=20.0) as h1:
+                self.assertEqual(h1.post('/api/auth/setup', json=cred).status_code, 200)
+                cid = h1.post('/api/cases', json={'demo': True}).json()['id']
+                self.assertEqual(h1.post(f'/api/cases/{cid}', json={'op': 'bookmark', 'event': 'F02:26'}).status_code, 200)
+                self.assertEqual(h1.post(f'/api/cases/{cid}', json={'op': 'note', 'event': 'F02:26', 'text': 'survived real restart'}).status_code, 200)
+                sha_before = h1.get(f'/api/cases/{cid}/source/F05/verify').json()['sha256']
+        finally:
+            p1.terminate()
+            p1.wait(timeout=10)
+
+        # Process 2: fresh OS process on same vault — old session gone, persisted data intact
+        p2 = start_srv()
+        try:
+            with httpx.Client(base_url=url, headers=headers, timeout=20.0) as h2:
+                self.assertEqual(h2.get(f'/api/cases/{cid}').status_code, 401)
+                self.assertEqual(h2.post('/api/auth/login', json=cred).status_code, 200)
+                data = h2.get(f'/api/cases/{cid}').json()
+                self.assertIn('F02:26', data['bookmarks'])
+                self.assertEqual(data['notes'][0]['text'], 'survived real restart')
+                sha_after = h2.get(f'/api/cases/{cid}/source/F05/verify').json()['sha256']
+                self.assertEqual(sha_before, sha_after)
+                self.assertTrue(data['history']['valid'])
+        finally:
+            p2.terminate()
+            p2.wait(timeout=10)
 
 
 if __name__ == '__main__':
