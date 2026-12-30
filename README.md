@@ -94,7 +94,7 @@ cd ..
 python -m tools.benchmark
 ~~~
 
-Playwright runs the production static export against FastAPI through a TestClient bridge with a disposable database. It exercises the application without requiring a network socket. The GitHub Actions workflow also runs a clean build. The test passwords are disposable fixtures only.
+Playwright runs the production static export against FastAPI through a TestClient bridge with a disposable database. It exercises the application without requiring a network socket. GitHub Actions also checks a clean Ubuntu build and runs the Windows launcher with a temporary workspace. The Windows job repeats the browser workflow against Uvicorn over HTTP. The test passwords are disposable fixtures only.
 
 **Measured on Windows, Python 3.12.10, scikit-learn 1.9.1.** The median of three parsing, detection and summary runs for 50,000 events was 2.7659 seconds. This excludes startup, file generation, transmission, database storage and UI rendering. Detailed stage timings and confusion matrices are in [benchmark.json](docs/benchmark.json).
 

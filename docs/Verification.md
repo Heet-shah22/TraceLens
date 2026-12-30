@@ -14,7 +14,7 @@ The local verification used Windows, 64-bit Python 3.12.10, scikit-learn 1.9.1, 
 
 ## Verification boundary
 
-The application launcher started Uvicorn bound to loopback. The test environment restricted network connections, including a direct browser request to that socket. Playwright sent browser requests through a standard-input bridge to FastAPI TestClient using the real server routes and a temporary database. This exercises the front end and application logic but leaves socket transport, a clean online dependency install and a hosted GitHub Actions run unverified.
+The application launcher started Uvicorn bound to loopback. The test environment restricted network connections, including a direct browser request to that socket. Playwright sent browser requests through a standard-input bridge to FastAPI TestClient using the real server routes and a temporary database. The first [Ubuntu workflow run](https://github.com/Heet-shah22/TraceLens/actions/runs/52723956545) passed a clean dependency install, pytest, type checking, build and the browser suite. The Windows job separately launches the startup script in a clean checkout and drives Chromium through the HTTP socket. Check the [workflow results](https://github.com/Heet-shah22/TraceLens/actions) for each revision. A runner cannot establish that the operator’s workstation allows loopback access.
 
 For an independent workstation check, follow the [Windows instructions](../README.md), confirm that the browser shows a loopback address, open a demo, save a note, sign out, restart and confirm that the note persists. Verify and download an original and compare its SHA-256 to the value shown in Evidence. Use authorized fixtures only.
 

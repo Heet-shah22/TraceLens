@@ -10,13 +10,16 @@ const fs = require('node:fs'),
 const read = require('node:readline');
 
 async function main() {
-  const python = spawn(process.env.PYTHON || 'python', ['-u', '-m', 'tests.bridge'], {
+  // Only the disposable Windows runner uses a real local socket.
+  const live = process.env.GITHUB_ACTIONS === 'true' && process.env.TL_WINDOWS_TEST === '1';
+  const origin = live ? 'http://127.0.0.1:18765' : 'http://localhost';
+  const python = live ? null : spawn(process.env.PYTHON || 'python', ['-u', '-m', 'tests.bridge'], {
     cwd: path.join(__dirname, '..'),
     stdio: ['pipe', 'pipe', 'inherit']
   });
   const pending = new Map();
   let serial = 0;
-  read.createInterface({
+  if (python) read.createInterface({
     input: python.stdout
   }).on('line', line => {
     const r = JSON.parse(line);
@@ -41,10 +44,10 @@ async function main() {
   page.on('console', msg => {
     if (msg.type() === 'error') console.log('console', msg.text().slice(0, 150));
   });
-  await page.route('**/*', async route => {
+  if (python) await page.route('**/*', async route => {
     const req = route.request(),
       url = new URL(req.url());
-    if (url.origin !== 'http://localhost') return route.abort();
+    if (url.origin !== origin) return route.abort();
     const q = {
       id: ++serial,
       path: url.pathname + url.search,
@@ -92,7 +95,7 @@ async function main() {
     await idle();
   };
   try {
-    await page.goto('http://localhost/', {
+    await page.goto(origin + '/', {
       timeout: 120000
     });
     await signin('Create workspace');
@@ -211,7 +214,7 @@ async function main() {
     throw e;
   } finally {
     await browser.close();
-    python.stdin.end();
+    python?.stdin.end();
   }
 }
 main().catch(e => {

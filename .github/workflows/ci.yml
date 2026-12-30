@@ -31,3 +31,51 @@ jobs:
         working-directory: ui
       - run: npm test
         working-directory: ui
+
+  windows:
+    name: Windows launcher and HTTP browser test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      TRACELENS_NO_BROWSER: '1'
+      TRACELENS_PORT: '18765'
+      TL_WINDOWS_TEST: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Start a fresh workspace with the Windows launcher
+        shell: pwsh
+        run: |
+          $env:TRACELENS_HOME = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          $out = Join-Path $env:RUNNER_TEMP 'launcher.txt'
+          $err = Join-Path $env:RUNNER_TEMP 'launcher-errors.txt'
+          $launcher = Start-Process -FilePath $env:ComSpec -ArgumentList '/d /c Start-TraceLens.cmd' -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          try {
+            $deadline = (Get-Date).AddMinutes(12)
+            $ready = $false
+            do {
+              if ($launcher.HasExited) { throw 'The Windows launcher exited during startup.' }
+              try {
+                $workspace = Invoke-RestMethod -Uri 'http://127.0.0.1:18765/api/me' -Headers @{'X-TraceLens'='local'} -TimeoutSec 2
+                if ($workspace.setup -eq $true) { $ready = $true }
+              } catch { Start-Sleep -Seconds 2 }
+            } until ($ready -or (Get-Date) -gt $deadline)
+            if (-not $ready) { throw 'The fresh workspace did not become ready.' }
+            Set-Location ui
+            npx playwright install chromium
+            if ($LASTEXITCODE -ne 0) { throw 'Browser install failed.' }
+            npm test
+            if ($LASTEXITCODE -ne 0) { throw 'Browser checks failed.' }
+          } finally {
+            if (-not $launcher.HasExited) { taskkill.exe /PID $launcher.Id /T /F | Out-Null }
+            Get-Content -LiteralPath $out -Tail 40
+            Get-Content -LiteralPath $err -Tail 40
+          }
