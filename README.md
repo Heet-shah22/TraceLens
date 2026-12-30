@@ -2,110 +2,131 @@
 
 **Intelligent Cybersecurity Log Analysis and Digital Forensics Platform**
 
-TraceLens helps an investigator reconstruct a suspicious login across several log files, inspect the rule and model evidence, and produce a report another person can check. It runs on one workstation and uses synthetic or explicitly authorized data.
+[![Offline case verification](https://github.com/Heet-shah22/TraceLens/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Heet-shah22/TraceLens/actions/workflows/ci.yml)
 
-![TraceLens overview showing the synthetic Northstar case](docs/Overview.png)
+TraceLens is an offline-first, single-workstation log analysis and digital forensics workbench that reconstructs suspicious multi-file timelines, preserves immutable original evidence under AES-256-GCM encryption, pairs explainable detection rules with honestly evaluated anomaly models, and generates audit-ready reports. Built by **Heet Shah** (B.Tech CSE — Cyber Security & Forensics, Third Year, MIT World Peace University, Pune).
 
-## Run on Windows
+![TraceLens overview showing the synthetic Northstar investigation](docs/Overview.png)
 
-Use Python 3.12 (64-bit). For a source checkout, also install Node.js 24 LTS and npm. The packaged ZIP includes a static interface, so it needs only Python. The first launch installs any missing Python dependencies from PyPI. No API keys, database service or paid account are needed.
+## Architecture
 
-1. Extract the full release. To put a new copy in the existing Desktop folder named **git hub project**, run **Install-to-Desktop.cmd** from the extracted folder. It stops if TraceLens already exists. You can also run the project wherever you extracted it.
-2. Double-click **Start-TraceLens.cmd** inside TraceLens. Keep the terminal open. The launcher opens http://127.0.0.1:8765/ after startup. If the port is occupied, set TRACELENS_PORT to an unused port.
-3. Create the first administrator using a username of 3–40 characters and a unique passphrase of at least 12 characters. Keep the passphrase safe. There is no default login or online recovery.
-4. Choose **Load demo case**. The application generates five synthetic files and runs the same parsers used for normal evidence. The included demo uses 2026 and UTC.
-5. Sign out and stop the terminal with Ctrl+C when finished.
+```mermaid
+flowchart LR
+  UI["Next.js 16 Static UI\n13 Modules · Recharts · SVG"] -- "Same-origin HTTP (127.0.0.1)" --> API["FastAPI + Security Middleware\nRBAC · CSP · X-TraceLens"]
+  API --> ING["5-Format Strict UTC Parsers\nCSV / JSON / JSONL / Apache / SSH"]
+  ING --> DET["Detection & Clustering\nR1-R6 Core · R7-R12 Opt-In · C1-C16 Custom"]
+  DET --> ML["ML & Local Ranking\nIForest v1/v2 · Robust Z-Score · TF-IDF + MMR"]
+  API --> VAULT[("Encrypted SQLite (WAL)\nAES-256-GCM + scrypt\nHash-Linked Custody Ledger")]
+  API --> REP["Exports\nMulti-page PDF · Schema v2 JSON · CSV"]
+```
 
-## Rebuild from source
+## Technology Stack
 
-Run at the repository root. Activate your environment before running the remaining commands.
+- **Frontend:** Next.js 16.5 (static export), React 19, TypeScript 5.9, Tailwind CSS v4, Recharts 3, Motion, Lucide Icons
+- **Backend:** Python 3.12, FastAPI, Uvicorn (single process bound strictly to `127.0.0.1`)
+- **Database & Crypto:** SQLite (WAL mode), `AES-256-GCM` with fresh 96-bit nonces & AAD tags, `scrypt` (`N=131072, r=8, p=1`), SHA-256 manifests
+- **ML & Local NLP:** Scikit-learn `1.9.1`, NumPy, Isolation Forest (`v1`/`v2`), Median/MAD Robust Z-Score, TF-IDF + MMR evidence-linked summaries
+- **Reporting & QA:** ReportLab (`Page X of Y` + vector charts), `unittest`, `pytest`, Playwright Chromium, GitHub Actions
 
-~~~sh
-python -m venv .venv
-# Windows PowerShell
-.\.venv\Scripts\Activate.ps1
-# macOS or Linux instead
-# source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-cd ui
-npm ci
-npm run check
-npm run build
-cd ..
-python -m server.launch
-~~~
+## Screenshots (Synthetic Data Only)
 
-The service uses a single process and stores data outside the repository in the user's .tracelens directory. TRACELENS_HOME changes this directory. Keep it on a trusted local volume. Avoid network or sync drives for live databases. TRACELENS_NO_BROWSER=1 disables the automatic browser launch.
-
-## Three-minute walkthrough
-
-| Elapsed | Demonstration |
+| Threat Findings & Incident Clusters | Machine Learning Analytics |
 | --- | --- |
-| 0:00 | Open the synthetic case. Inspect the 2,319 records, 87 IPs and severity breakdown. Click a time interval to filter. |
-| 0:30 | In Timeline, clear filters and search for **192.0.2.222**. Choose Oldest. Three SSH failures precede the successful login for lina at 14:58:31 UTC. |
-| 1:00 | Open **F02:26**, inspect R2 and follow the three links to F05. Bookmark the success and add a note asking the account owner to confirm it. |
-| 1:30 | In Evidence, verify identity.json and auth.log. Inspect the actor, digest and time in the activity ledger. |
-| 2:00 | Compare Rules, Model, Both and Model only in Findings. Open Relationships and select an account to filter its events. |
-| 2:30 | Open Reports. Check the source references and export PDF. JSON preserves all normalized records, while CSV supports spreadsheet review. |
+| ![TraceLens Threat Findings](docs/Findings.png) | ![TraceLens ML Analytics](docs/MLAnalytics.png) |
 
-## Input contract
+## Detection Rules & Scoring
 
-One case represents a single batch of 1–16 files with at most 16 MiB combined and 50,000 accepted records. Import related files together. Exact duplicates within a batch and files with no usable records abort the transaction. If only some records fail, Evidence shows a rejected count and up to eight record numbers per file. Original bytes remain intact.
+- **Core baseline (`R1`–`R6`, default):** Repeated login failures (`R1`), success after failures (`R2`), access denied (`R3`), sensitive account action (`R4`), privilege change (`R5`), multiple accounts targeted (`R6`).
+- **Opt-in extended (`R7`–`R12`):** Off-hours authentication (`R7`), multiple source IPs for account (`R8`), repeated access-denied events (`R9`), unusual request burst (`R10`), abnormal authentication velocity (`R11`), account creation or MFA change (`R12`). Kept opt-in because off-hours UTC triggers raised false positives in synthetic testing.
+- **Custom defensive rules (`C1`–`C16`):** Safe literal matchers (`equals`, `contains`, `starts_with`, `ends_with`) — no ReDoS-prone regex.
+- **Cross-file correlation:** Union-Find groups related flagged events into incident clusters (`INC-01`..), flagging multi-file sequences such as `F05:1–3 → F02:26`.
 
-Use UTF-8 CSV with headers, JSON object or array, an object containing an events array, JSON Lines, Apache common/combined access records, or OpenSSH sshd messages. Example CSV follows.
+See [DETECTION_RULES.md](DETECTION_RULES.md) for exact windows, scoring formulas, and contextual MITRE ATT&CK references (context only, never attribution).
 
-~~~csv
-timestamp,ip,user,action,status,message
-2026-08-18T14:58:31Z,192.0.2.222,lina,login,success,Portal session opened
-2026-08-18T15:01:04Z,192.0.2.222,lina,grant_admin,success,Role changed
-~~~
+## Machine Learning Comparison (Honest Results)
 
-- Required values are a timestamp and at least one action, message or status. Use a valid IPv4 or IPv6 address where available. Examples of aliases include time, ts, source_ip, username, event_type, outcome and description. See [the parser](server/ingest.py) for the complete mapping.
-- Supported clocks include ISO 8601, Unix seconds or milliseconds, Apache offsets and conventional SSH month/day strings. Explicit offsets win. Use +330 minutes for naive India Standard Time values. Yearless records use one supplied year. Split or correct inputs that cross years or use multiple naive time zones before analysis, preserving the original sources separately.
-- F02:26 means file 2 and 1-based record 26. CSV excludes the header, JSON counts array entries, and line formats count physical lines. UTC ties use file order then record order. Identical timestamps alone cannot establish causation.
-- The normalized message preview is capped at 500 characters. Only the original download preserves the exact byte stream. Downloads use a .bin suffix as a handling precaution. Hash the bytes before any conversion.
-- To generate the sample files separately run **python -m tools.export_demo**. It refuses to overwrite an existing synthetic-demo directory.
+**Preserved within-case baseline (`seeds 31–35`, 10,030 events, 330 labeled positives):** Rules `R1`–`R6` scored `TP=180, FP=100` (F1 `0.590`). Adding all within-case Isolation Forest alerts raised FP to `187` with **zero recall gain** (F1 `0.516`).
 
-## Detection and scoring
+**Independent held-out study (`train seeds 101–103`, 5,760 clean benign → `test seeds 201–205`, 10,090 unseen events, 390 positives, 40 incidents):**
 
-| Rule | Trigger | Base risk |
-| --- | --- | ---: |
-| R1 | Fifth and later failed authentication from the same IP in 300 seconds | 55 |
-| R2 | Success for a matching IP and account after at least three failures in 600 seconds | 90 |
-| R3 | Access denial, including HTTP 401 or 403 outside login failures | 22 |
-| R4 | Recognized account actions such as a reset, creation or MFA disable event | 45 |
-| R5 | Recognized privilege or role change without a failed result | 75 |
-| R6 | A failed attempt when at least four accounts have failed from the same IP in 300 seconds | 72 |
+| Method | TP | FP | Precision | Event Recall | Incident Recall | F1 | FPR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Rules (R1-R6)` | 200 | 100 | 66.7% | 51.3% | **100.0% (40/40)** | **0.580** | 1.0% |
+| `Rules (R1-R12)` | 280 | 846 | 24.9% | **71.8%** | **100.0% (40/40)** | 0.369 | 8.7% |
+| `IForest v1 (within-case)` | 81 | 74 | 52.3% | 20.8% | 70.0% (28/40) | 0.297 | 0.8% |
+| `IForest v1 (historical)` | **186** | 150 | 55.4% | **47.7%** | **87.5% (35/40)** | **0.512** | 1.6% |
+| `IForest v2 (historical)` | 5 | 145 | 3.3% | 1.3% | 12.5% (5/40) | 0.019 | 1.5% |
+| `Robust Z-Score (historical)` | 30 | **29** | 50.9% | 7.7% | 75.0% (30/40) | 0.134 | **0.3%** |
 
-The highest base score gains 10 for each additional rule and 10 for a model match. A model-only event scores 30. Risk caps at 100. Critical begins at 85, High at 65, Medium at 40 and Low at 1. This ranks work and cannot establish compromise. A benign disposition removes a flag from the active queue while preserving raw comparisons and review history.
+Full confusion matrices, feature-dilution analysis, and reproduction steps: [MACHINE_LEARNING.md](MACHINE_LEARNING.md).
 
-The per-case Isolation Forest uses 96 trees with a seed of 42 and up to 256 samples per tree. Nine features measure source, account, pair and event-type frequencies, five-minute activity, failures, account diversity and the sine and cosine of UTC hour. Count features use log1p. A flag requires a score above the higher of 0.57 and the case's 98.5th percentile. The forest stays off below 64 events. Displayed deviations describe unusual inputs and do not attribute tree decisions. The local summary uses TF-IDF similarity, risk and a diversity penalty to select up to three evidence-linked leads. It uses templates for factual text and calls no external language model.
+## Measured Performance (`docs/ml_evaluation.json`)
 
-## Verification and limits
+Measured on Windows 11 64-bit, Python `3.12.10`, scikit-learn `1.9.1`. Includes parse, UTC sort, `R1`–`R6`, `iforest_v1`, and TF-IDF + MMR summary; excludes startup, HTTP transfer, AES-GCM encryption, SQLite I/O, and browser rendering.
 
-~~~sh
-python -m unittest tests.test_core -v
-# With development dependencies
-python -m pytest tests -q
-cd ui
-npx playwright install chromium
-npm test
-cd ..
-python -m tools.benchmark
-~~~
+| Events | Payload Bytes | Median (s) | Events/s | Peak Python Heap |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 110,488 | 0.2689 | 3,719 | 2.19 MiB |
+| 10,000 | 1,113,725 | 0.7693 | 12,999 | 16.35 MiB |
+| 25,000 | 2,785,683 | 1.4592 | 17,133 | 40.20 MiB |
+| 50,000 | 5,572,371 | 3.6309 | 13,771 | 79.88 MiB |
 
-Playwright runs the production static export against FastAPI through a TestClient bridge with a disposable database. It exercises the application without requiring a network socket. GitHub Actions also checks a clean Ubuntu build and runs the Windows launcher with a temporary workspace. The Windows job repeats the browser workflow against Uvicorn over HTTP. The test passwords are disposable fixtures only.
+In back-to-back A/B testing on 50,000 events, optimization lowered median runtime from `5.0016 s` (`1fc0fee`) to **`2.9172 s`** (vs `3.9701 s` for `1e693b8` in the same session). Details: [BENCHMARKS.md](BENCHMARKS.md).
 
-**Measured on Windows, Python 3.12.10, scikit-learn 1.9.1.** The median of three parsing, detection and summary runs for 50,000 events was 2.7659 seconds. This excludes startup, file generation, transmission, database storage and UI rendering. Detailed stage timings and confusion matrices are in [benchmark.json](docs/benchmark.json).
+## Installation (Windows)
 
-In five labeled synthetic batches, adding all forest flags increased false positives from 100 to 187 while recall stayed at 54.5%. Use the model-only view for exploration. Results are specific to the generator and threshold. Independent held-out evaluation and operational review remain future work.
+```text
+1. First time only: Double-click Setup-TraceLens.cmd
+2. Launch app:      Double-click Start-TraceLens.cmd  (http://127.0.0.1:8765/ in Edge)
+3. Stop app:        Double-click Stop-TraceLens.cmd
+4. Run all tests:   Double-click Run-Tests.cmd
+5. Back up vault:   Double-click Backup-TraceLens.cmd
+```
 
-## Project guide
+Or manually:
 
-- [Architecture, research question and roadmap](docs/Design.md)
-- [Schema definitions](server/schema.sql) and [data dictionary](docs/Schema.md)
-- [Security and privacy boundaries](SECURITY.md)
-- [Viva preparation](docs/Viva.md)
-- [Test plan](docs/Verification.md)
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+cd ui && npm ci && npm run check && npm run build && cd ..
+.\.venv\Scripts\python.exe -m server.launch
+```
 
-This is a new educational implementation. No live surveillance, active network scanning, external log upload or automatic account blocking is included.
+On first launch, create your administrator account (username 3–40 chars, unique passphrase 12+ chars). There are **no default credentials** and **no online password recovery**. See [INSTALLATION.md](INSTALLATION.md) for the Windows `scikit-learn<1.10` Smart App Control note.
+
+## Three-Minute Walkthrough
+
+| Time | Action |
+| --- | --- |
+| 0:00 | Click **Load demo case**. Review `2,319` events, `87` unique IPs, `73` flagged, `13` critical, Top IPs, and Rule vs ML. |
+| 0:30 | Open **Log Explorer**, clear filters, search `192.0.2.222`, sort **Oldest**. Three SSH failures (`F05:1–3`) precede portal login `F02:26` by 11 seconds. |
+| 1:00 | Open **F02:26**, inspect `R2`, contextual MITRE `T1078`, feature z-scores, and click the three `F05` links. Bookmark and add a note. |
+| 1:30 | Open **Timeline** (visual rail) and **Findings** (correlated incident clusters + Model-only filter). |
+| 2:00 | Open **ML Analytics** to inspect the score histogram, live feedback precision, and held-out vs within-case studies. |
+| 2:30 | Open **Evidence** (Verify all, compare `F05` vs `F02`, export manifest) and **Reports** (download PDF, JSON, CSV). |
+
+## Testing
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_core -v
+.\.venv\Scripts\python.exe -m pytest tests -q
+cd ui && npm audit --audit-level=high && npm run check && npm run build && npm test && cd ..
+.\.venv\Scripts\python.exe -m tools.evaluate_ml
+```
+
+See [TESTING.md](TESTING.md) for live HTTP Playwright mode and test isolation rules.
+
+## Security Limitations
+
+- Localhost HTTP only (no TLS or `Secure` cookie flag) — never expose publicly.
+- SQLite metadata (usernames, roles, counts, timestamps, ledger digests) remains readable to local filesystem access.
+- Local hash-linked audit history detects isolated row edits, not full database rollback or tail truncation; no external timestamp authority or legal admissibility claim is made.
+- Plaintext exports/backups leave encryption; no online password reset or key rotation.
+
+Full threat model: [SECURITY.md](SECURITY.md).
+
+## Documentation & Academic Suite
+
+[ARCHITECTURE.md](ARCHITECTURE.md) · [INSTALLATION.md](INSTALLATION.md) · [USER_GUIDE.md](USER_GUIDE.md) · [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) · [API_DOCUMENTATION.md](API_DOCUMENTATION.md) · [DETECTION_RULES.md](DETECTION_RULES.md) · [MACHINE_LEARNING.md](MACHINE_LEARNING.md) · [SECURITY.md](SECURITY.md) · [TESTING.md](TESTING.md) · [BENCHMARKS.md](BENCHMARKS.md) · [ROADMAP.md](ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [PROJECT_STATUS.md](PROJECT_STATUS.md) · [Academic Report](docs/ACADEMIC_REPORT.md) · [Presentation Deck](docs/PRESENTATION.md) · [50 Viva Q&As](docs/VIVA_50.md) · [Demo & Interview Guide](docs/DEMO_AND_INTERVIEW.md)
+
+Defensive, offline, educational platform only. No active scanning, exploitation, credential attacks, malware execution, or external log uploads.

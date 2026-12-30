@@ -1,0 +1,357 @@
+{
+  "os": "Windows",
+  "python": "3.12.10",
+  "sklearn": "1.9.1",
+  "baseline_study": {
+    "Rules": {
+      "tp": 180,
+      "fp": 100,
+      "fn": 150,
+      "tn": 9600,
+      "precision": 0.6429,
+      "recall": 0.5455,
+      "f1": 0.5902
+    },
+    "Forest": {
+      "tp": 19,
+      "fp": 135,
+      "fn": 311,
+      "tn": 9565,
+      "precision": 0.1234,
+      "recall": 0.0576,
+      "f1": 0.0785
+    },
+    "Union": {
+      "tp": 180,
+      "fp": 187,
+      "fn": 150,
+      "tn": 9513,
+      "precision": 0.4905,
+      "recall": 0.5455,
+      "f1": 0.5165
+    },
+    "Both": {
+      "tp": 19,
+      "fp": 48,
+      "fn": 311,
+      "tn": 9652,
+      "precision": 0.2836,
+      "recall": 0.0576,
+      "f1": 0.0957
+    }
+  },
+  "independent_study": {
+    "protocol": "Independent clean training baseline (seeds 101-103, 5,760 benign events) evaluated on unseen test batches (seeds 201-205) with targeted brute-force and password-spraying sequences.",
+    "total_events": 10090,
+    "total_positives": 390,
+    "total_incidents": 40,
+    "methods": {
+      "Rules (R1-R6)": {
+        "tp": 200,
+        "fp": 100,
+        "fn": 190,
+        "tn": 9600,
+        "accuracy": 0.9713,
+        "precision": 0.6667,
+        "recall": 0.5128,
+        "f1": 0.5797,
+        "fpr": 0.0103,
+        "fnr": 0.4872,
+        "incident_hits": 40,
+        "incident_total": 40,
+        "incident_recall": 1.0,
+        "latency_ms": 136.42,
+        "events_per_sec": 73963
+      },
+      "Rules (R1-R12)": {
+        "tp": 280,
+        "fp": 846,
+        "fn": 110,
+        "tn": 8854,
+        "accuracy": 0.9053,
+        "precision": 0.2487,
+        "recall": 0.7179,
+        "f1": 0.3694,
+        "fpr": 0.0872,
+        "fnr": 0.2821,
+        "incident_hits": 40,
+        "incident_total": 40,
+        "incident_recall": 1.0,
+        "latency_ms": 99.44,
+        "events_per_sec": 101463
+      },
+      "IForest v1 (within-case)": {
+        "tp": 81,
+        "fp": 74,
+        "fn": 309,
+        "tn": 9626,
+        "accuracy": 0.962,
+        "precision": 0.5226,
+        "recall": 0.2077,
+        "f1": 0.2972,
+        "fpr": 0.0076,
+        "fnr": 0.7923,
+        "incident_hits": 28,
+        "incident_total": 40,
+        "incident_recall": 0.7,
+        "latency_ms": 909.47,
+        "events_per_sec": 11094
+      },
+      "IForest v1 (historical)": {
+        "tp": 186,
+        "fp": 150,
+        "fn": 204,
+        "tn": 9550,
+        "accuracy": 0.9649,
+        "precision": 0.5536,
+        "recall": 0.4769,
+        "f1": 0.5124,
+        "fpr": 0.0155,
+        "fnr": 0.5231,
+        "incident_hits": 35,
+        "incident_total": 40,
+        "incident_recall": 0.875,
+        "latency_ms": 1320.62,
+        "events_per_sec": 7640
+      },
+      "IForest v2 (historical)": {
+        "tp": 5,
+        "fp": 145,
+        "fn": 385,
+        "tn": 9555,
+        "accuracy": 0.9475,
+        "precision": 0.0333,
+        "recall": 0.0128,
+        "f1": 0.0185,
+        "fpr": 0.0149,
+        "fnr": 0.9872,
+        "incident_hits": 5,
+        "incident_total": 40,
+        "incident_recall": 0.125,
+        "latency_ms": 1341.19,
+        "events_per_sec": 7523
+      },
+      "Robust Z-Score (historical)": {
+        "tp": 30,
+        "fp": 29,
+        "fn": 360,
+        "tn": 9671,
+        "accuracy": 0.9614,
+        "precision": 0.5085,
+        "recall": 0.0769,
+        "f1": 0.1336,
+        "fpr": 0.003,
+        "fnr": 0.9231,
+        "incident_hits": 30,
+        "incident_total": 40,
+        "incident_recall": 0.75,
+        "latency_ms": 163.02,
+        "events_per_sec": 61893
+      },
+      "Union (R1-R6 + IFv2 hist)": {
+        "tp": 200,
+        "fp": 195,
+        "fn": 190,
+        "tn": 9505,
+        "accuracy": 0.9618,
+        "precision": 0.5063,
+        "recall": 0.5128,
+        "f1": 0.5096,
+        "fpr": 0.0201,
+        "fnr": 0.4872,
+        "incident_hits": 40,
+        "incident_total": 40,
+        "incident_recall": 1.0,
+        "latency_ms": 1477.61,
+        "events_per_sec": 6829
+      },
+      "Both (R1-R6 & IFv2 hist)": {
+        "tp": 5,
+        "fp": 50,
+        "fn": 385,
+        "tn": 9650,
+        "accuracy": 0.9569,
+        "precision": 0.0909,
+        "recall": 0.0128,
+        "f1": 0.0225,
+        "fpr": 0.0052,
+        "fnr": 0.9872,
+        "incident_hits": 5,
+        "incident_total": 40,
+        "incident_recall": 0.125,
+        "latency_ms": 1477.61,
+        "events_per_sec": 6829
+      }
+    }
+  },
+  "performance": [
+    {
+      "events": 1000,
+      "bytes": 110488,
+      "runs": [
+        {
+          "parse_s": 0.0363,
+          "detect_s": 0.2538,
+          "summary_s": 0.0028,
+          "total_s": 0.2929
+        },
+        {
+          "parse_s": 0.0265,
+          "detect_s": 0.1876,
+          "summary_s": 0.0029,
+          "total_s": 0.217
+        },
+        {
+          "parse_s": 0.0298,
+          "detect_s": 0.2358,
+          "summary_s": 0.0032,
+          "total_s": 0.2689
+        }
+      ],
+      "median_s": 0.2689,
+      "events_per_second": 3719,
+      "peak_python_mib": 2.19,
+      "threshold": 0.682093,
+      "flagged": 68,
+      "stages": [
+        "parse",
+        "sort",
+        "detect (R1-R6 + IForest v1)",
+        "summarize (TF-IDF + MMR)"
+      ],
+      "excluded": [
+        "app startup",
+        "network transfer",
+        "AES-GCM encryption",
+        "SQLite I/O",
+        "browser rendering"
+      ]
+    },
+    {
+      "events": 10000,
+      "bytes": 1113725,
+      "runs": [
+        {
+          "parse_s": 0.2773,
+          "detect_s": 0.4029,
+          "summary_s": 0.005,
+          "total_s": 0.6853
+        },
+        {
+          "parse_s": 0.2477,
+          "detect_s": 0.5152,
+          "summary_s": 0.0064,
+          "total_s": 0.7693
+        },
+        {
+          "parse_s": 0.3419,
+          "detect_s": 0.4743,
+          "summary_s": 0.0048,
+          "total_s": 0.821
+        }
+      ],
+      "median_s": 0.7693,
+      "events_per_second": 12999,
+      "peak_python_mib": 16.35,
+      "threshold": 0.694861,
+      "flagged": 150,
+      "stages": [
+        "parse",
+        "sort",
+        "detect (R1-R6 + IForest v1)",
+        "summarize (TF-IDF + MMR)"
+      ],
+      "excluded": [
+        "app startup",
+        "network transfer",
+        "AES-GCM encryption",
+        "SQLite I/O",
+        "browser rendering"
+      ]
+    },
+    {
+      "events": 25000,
+      "bytes": 2785683,
+      "runs": [
+        {
+          "parse_s": 0.7175,
+          "detect_s": 0.7329,
+          "summary_s": 0.0087,
+          "total_s": 1.4592
+        },
+        {
+          "parse_s": 0.6763,
+          "detect_s": 0.7428,
+          "summary_s": 0.0082,
+          "total_s": 1.4273
+        },
+        {
+          "parse_s": 0.7014,
+          "detect_s": 0.768,
+          "summary_s": 0.0084,
+          "total_s": 1.4779
+        }
+      ],
+      "median_s": 1.4592,
+      "events_per_second": 17133,
+      "peak_python_mib": 40.2,
+      "threshold": 0.672927,
+      "flagged": 375,
+      "stages": [
+        "parse",
+        "sort",
+        "detect (R1-R6 + IForest v1)",
+        "summarize (TF-IDF + MMR)"
+      ],
+      "excluded": [
+        "app startup",
+        "network transfer",
+        "AES-GCM encryption",
+        "SQLite I/O",
+        "browser rendering"
+      ]
+    },
+    {
+      "events": 50000,
+      "bytes": 5572371,
+      "runs": [
+        {
+          "parse_s": 1.6112,
+          "detect_s": 1.7517,
+          "summary_s": 0.0163,
+          "total_s": 3.3792
+        },
+        {
+          "parse_s": 1.6399,
+          "detect_s": 1.9734,
+          "summary_s": 0.0176,
+          "total_s": 3.6309
+        },
+        {
+          "parse_s": 1.5637,
+          "detect_s": 2.0972,
+          "summary_s": 0.0218,
+          "total_s": 3.6827
+        }
+      ],
+      "median_s": 3.6309,
+      "events_per_second": 13771,
+      "peak_python_mib": 79.88,
+      "threshold": 0.66319,
+      "flagged": 750,
+      "stages": [
+        "parse",
+        "sort",
+        "detect (R1-R6 + IForest v1)",
+        "summarize (TF-IDF + MMR)"
+      ],
+      "excluded": [
+        "app startup",
+        "network transfer",
+        "AES-GCM encryption",
+        "SQLite I/O",
+        "browser rendering"
+      ]
+    }
+  ]
+}
