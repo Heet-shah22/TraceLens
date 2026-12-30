@@ -5,7 +5,14 @@ CREATE TABLE IF NOT EXISTS users(
 );
 CREATE TABLE IF NOT EXISTS cases(
  id TEXT PRIMARY KEY, label BLOB NOT NULL, created TEXT NOT NULL,
- closed INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'Open', snapshot BLOB NOT NULL
+ closed INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'Open',
+ restricted INTEGER NOT NULL DEFAULT 0, snapshot BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS case_acl(
+ case_id TEXT NOT NULL REFERENCES cases(id),
+ username TEXT NOT NULL REFERENCES users(name),
+ access TEXT NOT NULL CHECK(access IN ('read','write')),
+ PRIMARY KEY(case_id,username)
 );
 CREATE TABLE IF NOT EXISTS sources(
  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id), original BLOB NOT NULL

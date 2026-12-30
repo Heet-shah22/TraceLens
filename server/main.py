@@ -35,6 +35,7 @@ from .detect import (
 )
 from .ingest import MAX_BYTES, MAX_EVENTS, parse
 from .reports import export
+from tools import backup as backup_tool
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = Path(os.environ.get('TRACELENS_HOME', Path.home() / '.tracelens')) / 'vault.sqlite3'
@@ -135,6 +136,32 @@ class SourceMetaUpdate(BaseModel):
 
 class ConfigUpdate(BaseModel):
     config: dict[str, Any]
+
+
+class AclEntry(BaseModel):
+    username: str = Field(pattern=r'^[A-Za-z0-9_.-]{3,40}$')
+    access: Literal['read', 'write']
+
+
+class AclUpdate(BaseModel):
+    restricted: bool
+    entries: list[AclEntry] = Field(default_factory=list, max_length=100)
+
+
+class BulkReview(BaseModel):
+    events: list[str] = Field(min_length=1, max_length=250)
+    disposition: Literal['Open', 'Benign', 'Confirmed']
+
+
+def _require_access(db, cid: str, u: dict[str, Any], need_write: bool = False) -> str:
+    if not db.execute('SELECT 1 FROM cases WHERE id=?', (cid,)).fetchone():
+        raise HTTPException(404, 'Case not found')
+    level = v.case_access_level(db, cid, u['name'], u['role'])
+    if level is None:
+        raise HTTPException(403, 'You do not have access to this case')
+    if need_write and level == 'read':
+        raise HTTPException(403, 'Write access required for this case')
+    return level
 
 
 def _validate_filename(name: str) -> None:
@@ -268,6 +295,41 @@ def toggle(name: str, u=Depends(admin)):
     return {'ok': True}
 
 
+@app.get('/api/admin/backups')
+def admin_list_backups(u=Depends(admin)):
+    return dict(backups=backup_tool.list_backups())
+
+
+@app.post('/api/admin/backups')
+def admin_create_backup(u=Depends(admin)):
+    path = backup_tool.run_backup(DB)
+    bid = path.parent.name
+    ver = backup_tool.verify_backup(bid)
+    with v.connect(DB, True) as db:
+        v.record(db, u['key'], u['name'], 'Backup created', detail=f"{bid} ok={ver['ok']}")
+    return ver
+
+
+@app.post('/api/admin/backups/{backup_id}/verify')
+def admin_verify_backup(backup_id: str, u=Depends(admin)):
+    try:
+        return backup_tool.verify_backup(backup_id)
+    except FileNotFoundError:
+        raise HTTPException(404, 'Backup not found') from None
+
+
+@app.post('/api/admin/backups/{backup_id}/restore-isolated')
+def admin_restore_isolated(backup_id: str, u=Depends(admin)):
+    try:
+        res = backup_tool.restore_backup_isolated(backup_id, key=u['key'])
+    except FileNotFoundError:
+        raise HTTPException(404, 'Backup not found') from None
+    with v.connect(DB, True) as db:
+        v.record(db, u['key'], u['name'], 'Backup restore verified',
+                 detail=f"{backup_id} ok={res['ok']} sources={res['verified_sources']}")
+    return res
+
+
 @app.get('/api/settings')
 def get_settings(u=Depends(session)):
     with v.connect(DB) as db:
@@ -318,7 +380,8 @@ def load(db, key, cid):
     data = dict(v.unpack(key, 'case:' + cid, row['snapshot']))
     closed = bool(row['closed'])
     status = row['status'] if 'status' in row.keys() and row['status'] else ('Closed' if closed else 'Open')
-    data.update(closed=closed, status=status)
+    restricted = bool(row['restricted']) if 'restricted' in row.keys() else False
+    data.update(closed=closed, status=status, restricted=restricted)
     return data
 
 
@@ -372,17 +435,22 @@ def complete(db, key, cid):
 @app.get('/api/cases')
 def list_cases(u=Depends(session)):
     with v.connect(DB) as db:
-        rows = db.execute('SELECT id,label,created,closed,status FROM cases ORDER BY rowid DESC')
-        return [
-            dict(
+        rows = db.execute('SELECT id,label,created,closed,status,restricted FROM cases ORDER BY rowid DESC')
+        out = []
+        for r in rows:
+            level = v.case_access_level(db, r['id'], u['name'], u['role'])
+            if level is None:
+                continue
+            out.append(dict(
                 id=r['id'],
                 created=r['created'],
                 closed=bool(r['closed']),
                 status=r['status'] or ('Closed' if r['closed'] else 'Open'),
+                restricted=bool(r['restricted']),
+                access=level,
                 **v.unpack(u['key'], 'label:' + r['id'], r['label']),
-            )
-            for r in rows
-        ]
+            ))
+        return out
 
 
 def ingest(body: Batch, u):
@@ -465,7 +533,64 @@ def create(body: Batch, u=Depends(writer)):
 @app.get('/api/cases/{cid}')
 def get(cid: str, u=Depends(session)):
     with v.connect(DB) as db:
-        return complete(db, u['key'], cid)
+        _require_access(db, cid, u, need_write=False)
+        obj = complete(db, u['key'], cid)
+        obj['access'] = v.case_access_level(db, cid, u['name'], u['role'])
+        return obj
+
+
+@app.get('/api/cases/{cid}/access')
+def get_access(cid: str, u=Depends(admin)):
+    with v.connect(DB) as db:
+        acl = v.get_case_acl(db, cid)
+        if acl is None:
+            raise HTTPException(404, 'Case not found')
+        users = [dict(r) for r in db.execute('SELECT name,role,enabled FROM users ORDER BY name')]
+        return dict(**acl, users=users)
+
+
+@app.post('/api/cases/{cid}/access')
+def update_access(cid: str, body: AclUpdate, u=Depends(admin)):
+    with v.connect(DB, True) as db:
+        if not db.execute('SELECT 1 FROM cases WHERE id=?', (cid,)).fetchone():
+            raise HTTPException(404, 'Case not found')
+        valid_users = {r[0] for r in db.execute('SELECT name FROM users')}
+        cleaned = []
+        seen = set()
+        for item in body.entries:
+            uname = item.username.lower()
+            if uname not in valid_users:
+                raise ValueError(f'Unknown user: {uname}')
+            if uname not in seen:
+                seen.add(uname)
+                cleaned.append(dict(username=uname, access=item.access))
+        v.set_case_acl(db, cid, body.restricted, cleaned)
+        v.record(db, u['key'], u['name'], 'Updated case access', cid,
+                 f"restricted={body.restricted} grants={len(cleaned)}")
+    return dict(ok=True, restricted=body.restricted, entries=cleaned)
+
+
+@app.post('/api/cases/{cid}/bulk-review')
+def bulk_review(cid: str, body: BulkReview, u=Depends(writer)):
+    with v.connect(DB, True) as db:
+        _require_access(db, cid, u, need_write=True)
+        obj = load(db, u['key'], cid)
+        if obj['closed']:
+            raise HTTPException(409, 'Reopen the case before editing')
+        by_id = {e['id']: e for e in obj['events']}
+        updated = 0
+        for eid in dict.fromkeys(body.events):
+            target = by_id.get(eid)
+            if not target or not target.get('risk'):
+                continue
+            tag = f'{cid}|{eid}'
+            old = db.execute('SELECT payload FROM reviews WHERE case_id=? AND event_id=?', (cid, eid)).fetchone()
+            state = v.unpack(u['key'], tag, old[0]) if old else {}
+            state['review'] = body.disposition if body.disposition != 'Open' else ''
+            db.execute('INSERT OR REPLACE INTO reviews VALUES (?,?,?)', (cid, eid, v.pack(u['key'], tag, state)))
+            updated += 1
+        v.record(db, u['key'], u['name'], 'Bulk review', cid, f'{updated} events -> {body.disposition}')
+    return dict(ok=True, updated=updated)
 
 
 @app.post('/api/cases/{cid}')
@@ -473,6 +598,7 @@ def change(cid: str, body: Change, u=Depends(writer)):
     key, actor = u['key'], u['name']
     op, eid, text = body.op, body.event, body.text.strip()
     with v.connect(DB, True) as db:
+        _require_access(db, cid, u, need_write=True)
         obj = load(db, key, cid)
         if obj['closed'] and op not in ('reopen', 'status'):
             raise HTTPException(409, 'Reopen the case before editing')
@@ -519,13 +645,14 @@ def reanalyze(cid: str, body: ConfigUpdate, u=Depends(writer)):
     """Re-run detection and ML with updated settings without modifying original evidence bytes."""
     cfg = normalize_config(body.config)
     with compute, v.connect(DB, True) as db:
+        _require_access(db, cid, u, need_write=True)
         obj = load(db, u['key'], cid)
         if obj['closed']:
             raise HTTPException(409, 'Reopen the case before reanalyzing')
         model = analyze(obj['events'], cfg)
         obj['model'] = model
         obj['config'] = cfg
-        snapshot = {k: val for k, val in obj.items() if k not in ('closed', 'status')}
+        snapshot = {k: val for k, val in obj.items() if k not in ('closed', 'status', 'restricted')}
         db.execute('UPDATE cases SET snapshot=? WHERE id=?', (v.pack(u['key'], 'case:' + cid, snapshot), cid))
         v.record(
             db, u['key'], u['name'], 'Reanalyzed', cid,
@@ -551,6 +678,7 @@ def _verify_one(db, key, cid, src, actor, action_override=None):
 @app.get('/api/cases/{cid}/source/verify-all')
 def verify_all(cid: str, u=Depends(session)):
     with v.connect(DB, True) as db:
+        _require_access(db, cid, u, need_write=False)
         obj = load(db, u['key'], cid)
         results = {}
         all_ok = True
@@ -564,6 +692,7 @@ def verify_all(cid: str, u=Depends(session)):
 @app.post('/api/cases/{cid}/source/{sid}/meta')
 def update_source_meta(cid: str, sid: str, body: SourceMetaUpdate, u=Depends(writer)):
     with v.connect(DB, True) as db:
+        _require_access(db, cid, u, need_write=True)
         obj = load(db, u['key'], cid)
         if obj['closed']:
             raise HTTPException(409, 'Reopen the case before editing metadata')
@@ -586,6 +715,7 @@ def original(cid: str, sid: str, mode: Literal['verify', 'download'], u=Depends(
     if mode == 'download' and u['role'] == 'viewer':
         raise HTTPException(403, 'Viewer cannot download originals')
     with v.connect(DB, True) as db:
+        _require_access(db, cid, u, need_write=(mode == 'download'))
         obj = load(db, key, cid)
         src = next((s for s in obj['sources'] if s['id'] == sid), None)
         if not src:
@@ -604,6 +734,7 @@ def original(cid: str, sid: str, mode: Literal['verify', 'download'], u=Depends(
 @app.get('/api/cases/{cid}/compare')
 def compare_sources(cid: str, left: str, right: str, u=Depends(session)):
     with v.connect(DB) as db:
+        _require_access(db, cid, u, need_write=False)
         obj = load(db, u['key'], cid)
     s_left = next((s for s in obj['sources'] if s['id'] == left), None)
     s_right = next((s for s in obj['sources'] if s['id'] == right), None)
@@ -642,6 +773,7 @@ def compare_sources(cid: str, left: str, right: str, u=Depends(session)):
 def export_manifest(cid: str, u=Depends(writer)):
     """Verify every source before generating an integrity export manifest."""
     with v.connect(DB, True) as db:
+        _require_access(db, cid, u, need_write=True)
         obj = load(db, u['key'], cid)
         meta_map = v.load_source_meta_map(db, u['key'], cid)
         items = []
@@ -690,8 +822,7 @@ def export_manifest(cid: str, u=Depends(writer)):
 @app.get('/api/cases/{cid}/report/{fmt}')
 def report(cid: str, fmt: Literal['json', 'csv', 'pdf'], u=Depends(writer)):
     with v.connect(DB, True) as db:
-        if not db.execute('SELECT 1 FROM cases WHERE id=?', (cid,)).fetchone():
-            raise HTTPException(404, 'Case not found')
+        _require_access(db, cid, u, need_write=True)
         v.record(db, u['key'], u['name'], 'Report generated', cid, fmt.upper())
         obj = complete(db, u['key'], cid)
         result = export(obj, fmt, u['name'], v.utc())

@@ -55,6 +55,8 @@ def init(path):
         if 'status' not in cols:
             db.execute("ALTER TABLE cases ADD COLUMN status TEXT NOT NULL DEFAULT 'Open'")
             db.execute("UPDATE cases SET status='Closed' WHERE closed=1")
+        if 'restricted' not in cols:
+            db.execute('ALTER TABLE cases ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0')
 
 
 @contextmanager
@@ -122,3 +124,39 @@ def load_source_meta_map(db, key, cid):
         sid = row['id'][len(cid):]
         out[sid] = unpack(key, f'smeta:{cid}:{sid}', row['payload'])
     return out
+
+
+def case_access_level(db, cid, username, role):
+    """Return 'admin' | 'write' | 'read' | None for the user on a given case."""
+    if role == 'admin':
+        return 'admin'
+    row = db.execute('SELECT restricted FROM cases WHERE id=?', (cid,)).fetchone()
+    if not row:
+        return None
+    if not row['restricted']:
+        return 'read' if role == 'viewer' else 'write'
+    acl = db.execute('SELECT access FROM case_acl WHERE case_id=? AND username=?', (cid, username)).fetchone()
+    if not acl:
+        return None
+    if role == 'viewer':
+        return 'read'
+    return acl['access']
+
+
+def get_case_acl(db, cid):
+    row = db.execute('SELECT restricted FROM cases WHERE id=?', (cid,)).fetchone()
+    if not row:
+        return None
+    entries = [
+        dict(username=r['username'], access=r['access'])
+        for r in db.execute('SELECT username,access FROM case_acl WHERE case_id=? ORDER BY username', (cid,))
+    ]
+    return dict(restricted=bool(row['restricted']), entries=entries)
+
+
+def set_case_acl(db, cid, restricted, entries):
+    db.execute('UPDATE cases SET restricted=? WHERE id=?', (int(bool(restricted)), cid))
+    db.execute('DELETE FROM case_acl WHERE case_id=?', (cid,))
+    for item in entries:
+        db.execute('INSERT INTO case_acl(case_id,username,access) VALUES (?,?,?)',
+                   (cid, item['username'].lower(), item['access']))
