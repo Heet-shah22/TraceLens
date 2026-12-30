@@ -11,7 +11,7 @@ import {
 import { api, Case, day, download, encode, Header, History, statusColors, User } from './model';
 import { active, Charts, Network, OverviewWidgets, Stats } from './visuals';
 import { Detail, Filter, Leads, Ledger, Notes, Table, Timeline } from './review';
-import { CasesView, EvidenceLocker, FindingsExtras, MLAnalyticsView, ReportsCenter, SettingsView } from './modules';
+import { BackupsPanel, CasesView, EvidenceLocker, FindingsExtras, MLAnalyticsView, ReportsCenter, SettingsView } from './modules';
 
 type TabDef = {
   key: string;
@@ -412,6 +412,9 @@ export default function Page() {
                 all={all}
                 activeId={c?.id}
                 writer={writer}
+                isAdmin={user.role === 'admin'}
+                run={run}
+                reload={load}
                 onSelect={cid => run(async () => { await load(cid); nav('overview'); })}
                 onNew={() => dialog(true)}
                 onDemo={() => create(true)}
@@ -499,6 +502,7 @@ export default function Page() {
                       </table>
                     </div>
                   </section>
+                  <BackupsPanel run={run} />
                   <Ledger history={team.ledger} title="Workspace audit ledger" />
                 </>
               )}
@@ -578,7 +582,20 @@ export default function Page() {
                 </>
               )}
 
-              {tabKey === 'explorer' && <Timeline key={JSON.stringify(filter)} c={c} initial={filter} open={open} mode="table" />}
+              {tabKey === 'explorer' && (
+                <Timeline
+                  key={JSON.stringify(filter)}
+                  c={c}
+                  initial={filter}
+                  open={open}
+                  mode="table"
+                  onBulkReview={write ? (ids, disp) => run(async () => {
+                    await api(`cases/${c.id}/bulk-review`, { events: ids, disposition: disp });
+                    await load(c.id);
+                    notify(`Updated ${ids.length} findings to ${disp}`);
+                  }) : undefined}
+                />
+              )}
 
               {tabKey === 'findings' && (
                 <>
@@ -593,7 +610,18 @@ export default function Page() {
                       await load(c.id);
                     })}
                   />
-                  <Timeline key={JSON.stringify(filter)} c={c} initial={filter} open={open} mode="table" />
+                  <Timeline
+                    key={JSON.stringify(filter)}
+                    c={c}
+                    initial={filter}
+                    open={open}
+                    mode="table"
+                    onBulkReview={write ? (ids, disp) => run(async () => {
+                      await api(`cases/${c.id}/bulk-review`, { events: ids, disposition: disp });
+                      await load(c.id);
+                      notify(`Updated ${ids.length} findings to ${disp}`);
+                    }) : undefined}
+                  />
                 </>
               )}
 

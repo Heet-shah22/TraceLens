@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, CheckCircle2, Cpu, Download, FileCheck2, FolderOpen, GitCompare, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Copy, Cpu, Download, FileCheck2, FolderOpen, GitCompare, HardDrive, LockKeyhole, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { api, BenchmarkPayload, bytesFmt, Case, CompareResult, CustomRule, DetectionConfig, download, fmt, Header, pct, SettingsPayload, stamp, statusColors } from './model';
 import { Badge, Filter, Open } from './review';
 import { tipStyle } from './visuals';
@@ -12,6 +12,9 @@ export function CasesView({
   all,
   activeId,
   writer,
+  isAdmin,
+  run,
+  reload,
   onSelect,
   onNew,
   onDemo,
@@ -20,6 +23,9 @@ export function CasesView({
   all: Header[];
   activeId?: string;
   writer: boolean;
+  isAdmin: boolean;
+  run: RunFn;
+  reload: (cid?: string) => Promise<void>;
   onSelect: (cid: string) => void;
   onNew: () => void;
   onDemo: () => void;
@@ -27,12 +33,23 @@ export function CasesView({
 }) {
   const [q, setQ] = useState('');
   const [st, setSt] = useState('');
+  const [aclCase, setAclCase] = useState<string>('');
+  const [aclData, setAclData] = useState<{ restricted: boolean; entries: { username: string; access: 'read' | 'write' }[]; users: { name: string; role: string; enabled: number }[] } | null>(null);
   const rows = all.filter(a => {
     const s = a.status || (a.closed ? 'Closed' : 'Open');
     if (st && s !== st) return false;
     if (q && !`${a.name} ${a.id}`.toLowerCase().includes(q.toLowerCase())) return false;
     return true;
   });
+
+  function openAcl(cid: string) {
+    if (aclCase === cid) { setAclCase(''); setAclData(null); return; }
+    run(async () => {
+      const data = await api(`cases/${cid}/access`);
+      setAclCase(cid);
+      setAclData(data);
+    });
+  }
 
   return (
     <div className="stack">
@@ -70,18 +87,59 @@ export function CasesView({
                 </div>
                 <div className="meta" style={{ marginTop: 0 }}>
                   {a.demo && <span className="tag">Synthetic</span>}
+                  {a.restricted && <span className="tag redTag"><LockKeyhole size={11} />Restricted</span>}
                   {a.id === activeId && <span className="tag mintTag">Active</span>}
                 </div>
                 <div className="row" style={{ marginTop: 'auto', gap: 8 }}>
                   <button className="secondary" onClick={() => onSelect(a.id)}>
                     <FolderOpen size={14} />Open case
                   </button>
+                  {isAdmin && (
+                    <button className="secondary" onClick={() => openAcl(a.id)}>
+                      <LockKeyhole size={13} />Access
+                    </button>
+                  )}
                   {writer && (
                     <select aria-label={`Status for ${a.name}`} value={cur} onChange={e => onStatus(a.id, e.target.value)}>
                       {['Open', 'In Review', 'Escalated', 'Closed'].map(k => <option key={k} value={k}>{k}</option>)}
                     </select>
                   )}
                 </div>
+                {isAdmin && aclCase === a.id && aclData && (
+                  <div className="subcard stack" style={{ gap: 8 }}>
+                    <label className="check">
+                      <input type="checkbox" checked={aclData.restricted} onChange={e => setAclData({ ...aclData, restricted: e.target.checked })} />
+                      Restrict case to listed users (+ admins)
+                    </label>
+                    {aclData.restricted && aclData.users.filter(u => u.role !== 'admin').map(u => {
+                      const entry = aclData.entries.find(e => e.username === u.name);
+                      const curVal = entry?.access || 'none';
+                      return (
+                        <div key={u.name} className="row">
+                          <small><b>{u.name}</b> ({u.role})</small>
+                          <select aria-label={`Access for ${u.name}`} value={curVal} onChange={e => {
+                            const next = aclData.entries.filter(x => x.username !== u.name);
+                            if (e.target.value === 'read' || e.target.value === 'write') next.push({ username: u.name, access: e.target.value });
+                            setAclData({ ...aclData, entries: next });
+                          }}>
+                            <option value="none">No access</option>
+                            <option value="read">Read</option>
+                            <option value="write">Read &amp; Write</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                    <div className="actions">
+                      <button className="primary" style={{ minHeight: 30, padding: '4px 10px', fontSize: 12 }} onClick={() => run(async () => {
+                        await api(`cases/${a.id}/access`, { restricted: aclData.restricted, entries: aclData.entries });
+                        setAclCase('');
+                        setAclData(null);
+                        await reload(activeId);
+                      })}>Save ACL</button>
+                      <button className="secondary" style={{ minHeight: 30, padding: '4px 10px', fontSize: 12 }} onClick={() => { setAclCase(''); setAclData(null); }}>Cancel</button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -291,6 +349,23 @@ export function MLAnalyticsView({
             </table>
             {!fb.detectors.length && <p className="empty">No flagged detections in this case.</p>}
           </div>
+          {fb.noisy_detectors && fb.noisy_detectors.length > 0 && (
+            <div className="pad" style={{ borderTop: '1px solid var(--border)' }}>
+              <small className="orange">
+                High false-positive rate detected: {fb.noisy_detectors.map(n => `${n.detector} (${pct(n.false_positive_rate)}, ${n.benign}/${n.reviewed} benign)`).join(', ')}. Consider raising thresholds or keeping this rule opt-in.
+              </small>
+            </div>
+          )}
+          {fb.benign_patterns && fb.benign_patterns.length > 0 && (
+            <div className="pad" style={{ borderTop: '1px solid var(--border)' }}>
+              <small style={{ display: 'block', marginBottom: 6 }}>Recurring benign signatures (analyst feedback):</small>
+              <div className="meta" style={{ marginTop: 0 }}>
+                {fb.benign_patterns.slice(0, 6).map((p, i) => (
+                  <span key={i} className="tag">{p.detector} · {p.ip || 'no IP'} · {p.user || 'no user'} ({p.count})</span>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -325,8 +400,15 @@ export function MLAnalyticsView({
         <section className="panel flush">
           <div className="row pad">
             <div>
-              <h2>Independent held-out evaluation (zero train/test leakage)</h2>
+              <h2>Independent held-out evaluation (time-separated)</h2>
               <small>{indep.protocol} ({fmt(indep.total_events)} events, {fmt(indep.total_positives)} labeled positives, {indep.total_incidents} incidents)</small>
+              {indep.overlap_audit && (
+                <div className="meta" style={{ marginTop: 6 }}>
+                  <span className="tag mintTag">Exact record overlap: {indep.overlap_audit.exact_record_overlap}</span>
+                  <span className="tag mintTag">Timestamp overlap: {indep.overlap_audit.timestamp_overlap}</span>
+                  <span className="tag">Train events: {fmt(indep.overlap_audit.train_events)}</span>
+                </div>
+              )}
             </div>
           </div>
           <div className="scroll">
@@ -462,6 +544,11 @@ export function EvidenceLocker({
             <div className="mono wrap">SHA-256 · {s.sha256}</div>
             {!!s.rejected && <p className="red">{s.rejected} rejected. First rejected records: {s.errors.join(', ')}</p>}
             <div className="actions">
+              <button className="secondary" onClick={() => run(async () => {
+                await navigator.clipboard?.writeText(s.sha256);
+              })}>
+                <Copy size={14} />Copy hash
+              </button>
               <button className="secondary" onClick={() => run(async () => {
                 const r = await api(path + '/source/' + s.id + '/verify');
                 verify({ ...results, [s.id]: r.ok ? 'Verified' : 'Integrity failure' });
@@ -692,9 +779,14 @@ export function SettingsView({
           </div>
           <div className="actions">
             <label>R6 accounts<input type="number" min={2} max={100} value={draft.r6_accounts} onChange={e => num('r6_accounts', e.target.value)} /></label>
-            <label>R7 start UTC<input type="number" min={0} max={23} value={draft.r7_start_hour} onChange={e => num('r7_start_hour', e.target.value)} /></label>
-            <label>R7 end UTC<input type="number" min={0} max={23} value={draft.r7_end_hour} onChange={e => num('r7_end_hour', e.target.value)} /></label>
+            <label>R7 start (local)<input type="number" min={0} max={23} value={draft.r7_start_hour} onChange={e => num('r7_start_hour', e.target.value)} /></label>
+            <label>R7 end (local)<input type="number" min={0} max={23} value={draft.r7_end_hour} onChange={e => num('r7_end_hour', e.target.value)} /></label>
+            <label>R7 tz offset (min)<input type="number" min={-720} max={840} value={draft.r7_tz_offset ?? 0} onChange={e => num('r7_tz_offset', e.target.value)} /></label>
           </div>
+          <label className="check">
+            <input type="checkbox" checked={!!draft.r7_workdays_only} onChange={e => setDraft({ ...draft, r7_workdays_only: e.target.checked })} />
+            R7 shift rule: also flag weekend authentication (local shift timezone)
+          </label>
           <div className="actions">
             <label>R8 multi-IP<input type="number" min={2} max={50} value={draft.r8_ips} onChange={e => num('r8_ips', e.target.value)} /></label>
             <label>R9 denied<input type="number" min={2} max={100} value={draft.r9_count} onChange={e => num('r9_count', e.target.value)} /></label>
@@ -778,5 +870,55 @@ export function SettingsView({
         <small>Safe literal matchers only (no catastrophic-backtracking regex). Click &ldquo;Reanalyze current case&rdquo; or &ldquo;Save workspace default&rdquo; to apply.</small>
       </section>
     </div>
+  );
+}
+
+export function BackupsPanel({ run }: { run: RunFn }) {
+  const [items, setItems] = useState<{ id: string; size: number; created: string; recorded_sha256: string }[]>([]);
+  const [status, setStatus] = useState<string>('');
+
+  const refresh = () => api('admin/backups').then(d => setItems(d.backups || [])).catch(() => {});
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  return (
+    <section className="panel stack" style={{ gap: 10 }}>
+      <div className="row">
+        <h2 className="flex items-center gap-2"><HardDrive size={16} className="teal" />Vault backups &amp; isolated restore check</h2>
+        <button className="primary" style={{ minHeight: 32, padding: '5px 12px', fontSize: 12.5 }} onClick={() => run(async () => {
+          const r = await api('admin/backups', {});
+          setStatus(`Created ${r.id} (integrity=${r.integrity_check_ok}, sha256=${r.sha256.slice(0, 12)}…)`);
+          await refresh();
+        })}>
+          Create backup
+        </button>
+      </div>
+      {status && <small className="teal wrap">{status}</small>}
+      {!items.length ? <p className="faint" style={{ margin: 0 }}>No verified backups recorded yet.</p> : (
+        <div>
+          {items.map(b => (
+            <div key={b.id} className="entry row">
+              <div>
+                <b className="mono">{b.id}</b>
+                <small>{bytesFmt(b.size)} · {stamp(b.created)} UTC</small>
+              </div>
+              <div className="actions">
+                <button className="secondary" style={{ minHeight: 30, padding: '4px 10px', fontSize: 12 }} onClick={() => run(async () => {
+                  const r = await api(`admin/backups/${b.id}/verify`, {});
+                  setStatus(`Verified ${b.id}: ok=${r.ok}, cases=${r.cases}, sources=${r.sources}`);
+                })}>Verify</button>
+                <button className="secondary" style={{ minHeight: 30, padding: '4px 10px', fontSize: 12 }} onClick={() => run(async () => {
+                  const r = await api(`admin/backups/${b.id}/restore-isolated`, {});
+                  setStatus(`Isolated restore ${b.id}: ok=${r.ok}, verified_sources=${r.verified_sources}, failed=${r.failed_sources}, ledger_valid=${r.ledger_valid}`);
+                })}>Test restore</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <small>Backups are saved outside OneDrive and outside the Git repository using SQLite online backup. Isolated restore tests decryptability without overwriting the live vault.</small>
+    </section>
   );
 }

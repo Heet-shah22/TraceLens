@@ -129,11 +129,13 @@ export function Timeline({
   initial,
   open,
   mode = 'table',
+  onBulkReview,
 }: {
   c: Case;
   initial: Filter;
   open: Open;
   mode?: 'table' | 'visual';
+  onBulkReview?: (ids: string[], disposition: 'Open' | 'Benign' | 'Confirmed') => void;
 }) {
   const [f, set] = useState(initial);
   const [page, to] = useState(0);
@@ -261,8 +263,28 @@ export function Timeline({
         <Table c={c} rows={slice} open={open} />
       )}
 
-      <div className="row pad" style={{ borderTop: '1px solid #1C2632' }}>
-        <span className="faint">{fmt(list.length)} matching events</span>
+      <div className="row pad" style={{ borderTop: '1px solid #1C2632', gap: 10 }}>
+        <div className="actions">
+          <span className="faint">{fmt(list.length)} matching events</span>
+          {onBulkReview && slice.some(e => e.risk > 0) && (
+            <>
+              <button
+                className="secondary"
+                style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                onClick={() => onBulkReview(slice.filter(e => e.risk > 0).map(e => e.id), 'Confirmed')}
+              >
+                Confirm page
+              </button>
+              <button
+                className="secondary"
+                style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                onClick={() => onBulkReview(slice.filter(e => e.risk > 0).map(e => e.id), 'Benign')}
+              >
+                Mark page benign
+              </button>
+            </>
+          )}
+        </div>
         <div className="flex items-center gap-3">
           <button className="secondary" aria-label="Previous page" disabled={!p} onClick={() => to(p - 1)}>
             <ChevronLeft size={14} />
@@ -338,7 +360,7 @@ export function Ledger({ history, title = 'Activity ledger' }: { history: Histor
               <small>{stamp(a.time)} UTC · {a.actor}</small>
             </div>
             <div className="wrap">{a.detail || '—'}</div>
-            <div className="mono" style={{ fontSize: 10.5, marginTop: 4, color: '#70849A' }}>
+            <div className="mono wrap" style={{ fontSize: 10.5, marginTop: 4, color: '#70849A' }}>
               sha256: {a.digest}
             </div>
           </div>
@@ -445,7 +467,7 @@ export function Detail({
           <div>{e.message}</div>
           {e.duplicate_of && <small className="orange">Duplicate normalized record of {e.duplicate_of}</small>}
           <small>{s?.name || e.source} · Record {e.record}</small>
-          <div className="mono" style={{ fontSize: 10.5 }}>SHA-256 {s?.sha256}</div>
+          <div className="mono wrap" style={{ fontSize: 10.5 }}>SHA-256 {s?.sha256}</div>
         </section>
 
         <section className="subcard stack" style={{ gap: 8 }}>

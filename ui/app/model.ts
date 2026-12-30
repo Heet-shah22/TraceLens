@@ -102,6 +102,8 @@ export type DetectionConfig = {
   r6_window: number;
   r7_start_hour: number;
   r7_end_hour: number;
+  r7_tz_offset: number;
+  r7_workdays_only: boolean;
   r8_ips: number;
   r8_window: number;
   r9_count: number;
@@ -164,6 +166,8 @@ export type Feedback = {
   open: number;
   reviewed: number;
   detectors: FeedbackRow[];
+  noisy_detectors?: { detector: string; benign: number; reviewed: number; false_positive_rate: number }[];
+  benign_patterns?: { detector: string; ip: string; user: string; count: number }[];
 };
 
 export type ModelInfo = {
@@ -189,6 +193,8 @@ export type Header = {
   name: string;
   closed: boolean;
   status?: string;
+  restricted?: boolean;
+  access?: 'admin' | 'write' | 'read';
   demo: boolean;
   count: number;
   created: string;
@@ -256,6 +262,17 @@ export type BenchmarkPayload = {
     baseline_study: Record<string, { tp: number; fp: number; fn: number; tn: number; precision: number; recall: number; f1: number }>;
     independent_study: {
       protocol: string;
+      train_events?: number;
+      overlap_audit?: {
+        train_events: number;
+        test_events: number;
+        exact_record_overlap: number;
+        timestamp_overlap: number;
+        shared_org_ips: number;
+        train_time_span: string[];
+        test_time_span: string[];
+        note: string;
+      };
       total_events: number;
       total_positives: number;
       total_incidents: number;
