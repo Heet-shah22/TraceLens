@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict, deque
 from datetime import datetime
+import math
 from typing import Any
 
 import numpy as np
@@ -208,7 +209,7 @@ def analyze(
 
     events.sort(key=lambda e: (e['time'], e['source'], e['record']))
 
-    # Exact normalized deduplication tracking (original evidence is NEVER deleted).
+    # Track exact normalized duplicate tuples cheaply without rewriting untouched keys.
     seen_sigs: dict[tuple[str, str, str, str, str, str], str] = {}
     duplicate_count = 0
     for e in events:
@@ -219,20 +220,26 @@ def analyze(
             duplicate_count += 1
         else:
             seen_sigs[sig] = e['id']
-            e.pop('duplicate_of', None)
+            if 'duplicate_of' in e:
+                del e['duplicate_of']
 
-    active_events = [e for e in events if not (dedup and e.get('duplicate_of'))]
+    if dedup and duplicate_count:
+        active_events = [e for e in events if 'duplicate_of' not in e]
+    else:
+        active_events = events
     ip_counts = Counter(e['ip'] for e in active_events)
     users = Counter(e['user'] for e in active_events)
     pairs = Counter((e['ip'], e['user']) for e in active_events)
     kinds = Counter(e['kind'] for e in active_events)
     ip_actions: dict[str, set[str]] = defaultdict(set)
-    ip_failures_total = Counter()
-    for e in active_events:
-        if e['ip']:
-            ip_actions[e['ip']].add(e['action'] or e['kind'])
-            if e['kind'] == 'failure':
-                ip_failures_total[e['ip']] += 1
+    ip_failures_total: Counter[str] = Counter()
+    if need_v2:
+        for e in active_events:
+            eip = e['ip']
+            if eip:
+                ip_actions[eip].add(e['action'] or e['kind'])
+                if e['kind'] == 'failure':
+                    ip_failures_total[eip] += 1
 
     attempts: dict[str, deque[tuple[float, str, str]]] = defaultdict(deque)
     matching: dict[tuple[str, str], deque[tuple[float, str]]] = defaultdict(deque)
@@ -259,17 +266,35 @@ def analyze(
     r10_n, r10_w = cfg['r10_count'], cfg['r10_window']
     r11_n, r11_w = cfg['r11_count'], cfg['r11_window']
 
+    two_pi_24 = (2.0 * math.pi) / 24.0
+    from_iso = datetime.fromisoformat
+    msin = math.sin
+    mcos = math.cos
+    append_v1 = features_v1.append
+    append_v2 = features_v2.append
+    rule_base = {k: val[1] for k, val in RULES.items()}
+    if custom_scores:
+        rule_base.update(custom_scores)
+
     for e in events:
-        if dedup and e.get('duplicate_of'):
-            e.update(
-                rules=[], context=[], failures=0, accounts=0, matching=0,
-                ml=False, anomaly=None, signals=[], feature_deltas=[],
-                risk=0, severity='Normal',
-            )
+        if dedup and 'duplicate_of' in e:
+            e['rules'] = []
+            e['context'] = []
+            e['failures'] = 0
+            e['accounts'] = 0
+            e['matching'] = 0
+            e['ml'] = False
+            e['anomaly'] = None
+            e['signals'] = []
+            e['feature_deltas'] = []
+            e['risk'] = 0
+            e['severity'] = 'Normal'
             continue
 
-        ip, user, kind = e['ip'], e['user'], e['kind']
-        t = datetime.fromisoformat(e['time'])
+        ip = e['ip']
+        user = e['user']
+        kind = e['kind']
+        t = from_iso(e['time'])
         now = t.timestamp()
         pair = (ip, user)
         failures, same, activity = attempts[ip], matching[pair], recent[ip]
@@ -371,11 +396,12 @@ def analyze(
                 rules.append('R12')
 
         # Safe declarative custom defensive rules
-        for cr in active_custom:
-            if _match_custom(e, cr):
-                rules.append(cr['id'])
+        if active_custom:
+            for cr in active_custom:
+                if _match_custom(e, cr):
+                    rules.append(cr['id'])
 
-        angle = 2 * np.pi * (t.hour + t.minute / 60) / 24
+        angle = two_pi_24 * (t.hour + t.minute / 60.0)
         row_v1 = [
             ip_counts[ip] if ip else 0,
             users[user] if user else 0,
@@ -384,14 +410,14 @@ def analyze(
             len(activity) if ip else 0,
             len(failures),
             len(known),
-            float(np.sin(angle)),
-            float(np.cos(angle)),
+            msin(angle),
+            mcos(angle),
         ]
-        features_v1.append(row_v1)
+        append_v1(row_v1)
         if need_v2:
             total_ip = ip_counts[ip] if ip else 0
             fail_ratio = (ip_failures_total[ip] / total_ip) if total_ip else 0.0
-            features_v2.append(row_v1 + [
+            append_v2(row_v1 + [
                 fail_ratio,
                 float(burst_n),
                 gap_sec,
@@ -399,17 +425,15 @@ def analyze(
                 float(multi_ip_n),
             ])
 
-        e.update(
-            rules=rules,
-            context=context,
-            failures=len(failures),
-            accounts=len(known),
-            matching=len(same) if kind != 'success' else len(context),
-            ml=False,
-            anomaly=None,
-            signals=[],
-            feature_deltas=[],
-        )
+        e['rules'] = rules
+        e['context'] = context
+        e['failures'] = len(failures)
+        e['accounts'] = len(known)
+        e['matching'] = len(same) if kind != 'success' else len(context)
+        e['ml'] = False
+        e['anomaly'] = None
+        e['signals'] = []
+        e['feature_deltas'] = []
 
     model = ml_engine.fit_and_score(
         active_events,
@@ -423,11 +447,29 @@ def analyze(
     model['extended_rules'] = ext
 
     for e in active_events:
-        scores = [RULES[r][1] if r in RULES else custom_scores.get(r, 0) for r in e['rules']]
-        risk = max(scores, default=0) + 10 * max(0, len(scores) - 1)
-        if e['ml']:
-            risk += 10 if scores else 30
-        e.update(risk=min(100, risk), severity=severity(min(100, risk)))
+        erules = e['rules']
+        if erules:
+            if len(erules) == 1:
+                risk = rule_base.get(erules[0], 0)
+            else:
+                best = 0
+                for r in erules:
+                    sc = rule_base.get(r, 0)
+                    if sc > best:
+                        best = sc
+                risk = best + 10 * (len(erules) - 1)
+            if e['ml']:
+                risk += 10
+            if risk > 100:
+                risk = 100
+        elif e['ml']:
+            risk = 30
+        else:
+            e['risk'] = 0
+            e['severity'] = 'Normal'
+            continue
+        e['risk'] = risk
+        e['severity'] = 'Critical' if risk >= 85 else 'High' if risk >= 65 else 'Medium' if risk >= 40 else 'Low'
 
     return model
 

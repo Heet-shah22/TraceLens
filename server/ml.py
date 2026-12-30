@@ -44,10 +44,11 @@ COUNT_COLS_V1 = 7
 COUNT_COLS_V2_EXTRA = (10, 11, 12, 13)  # ratio col 9 is already in [0, 1]
 
 
-def _transform_matrix(features: list[list[float]], mode: str) -> np.ndarray:
-    x = np.asarray(features, dtype=float)
-    if x.size == 0:
-        return x
+def _transform_matrix(features: list[list[float]], mode: str, return_raw: bool = False):
+    raw = np.asarray(features, dtype=float)
+    if raw.size == 0:
+        return (raw, raw) if return_raw else raw
+    x = raw.copy() if return_raw else raw
     if mode == 'iforest_v1' or x.shape[1] == len(FEATURES_V1):
         x[:, :COUNT_COLS_V1] = np.log1p(np.maximum(0.0, x[:, :COUNT_COLS_V1]))
     else:
@@ -55,7 +56,7 @@ def _transform_matrix(features: list[list[float]], mode: str) -> np.ndarray:
         for idx in COUNT_COLS_V2_EXTRA:
             if idx < x.shape[1]:
                 x[:, idx] = np.log1p(np.maximum(0.0, x[:, idx]))
-    return x
+    return (x, raw) if return_raw else x
 
 
 def _feature_names(mode: str, n_cols: int) -> list[str]:
@@ -104,7 +105,7 @@ def fit_and_score(
     if mode == 'off' or len(events) < minimum:
         return model
 
-    x = _transform_matrix(raw_rows, mode)
+    x, raw_arr = _transform_matrix(raw_rows, mode, return_raw=True)
     base = train_matrix if train_matrix is not None and len(train_matrix) >= minimum else x
 
     if mode == 'robust_zscore':
@@ -163,8 +164,6 @@ def fit_and_score(
     ]
 
     # Per-event feature deviation summary (descriptive, not tree attribution)
-    deviations = np.abs(x - mean_ref) / (std_ref + 1e-8)
-    raw_arr = np.asarray(raw_rows, dtype=float)
     raw_means = raw_arr.mean(axis=0)
     raw_max = raw_arr.max(axis=0)
     model['feature_stats'] = [
@@ -177,19 +176,26 @@ def fit_and_score(
         for i in range(len(names))
     ]
 
-    for e, s, delta, row in zip(events, scores, deviations, raw_rows):
-        e['anomaly'] = round(float(s), 6)
-        e['ml'] = bool(s > threshold)
-        if e['ml']:
+    # Only compute deviations on ML-flagged rows (avoids allocating a 50k x D matrix).
+    flagged_indices = np.flatnonzero(flagged_mask)
+    scores_list = scores.tolist()
+    for i, e in enumerate(events):
+        e['anomaly'] = round(scores_list[i], 6)
+        e['ml'] = False
+    if len(flagged_indices):
+        flagged_devs = np.abs(x[flagged_indices] - mean_ref) / (std_ref + 1e-8)
+        for k, idx in enumerate(flagged_indices):
+            i = int(idx)
+            e = events[i]
+            e['ml'] = True
+            delta = flagged_devs[k]
+            row = raw_rows[i]
             top = delta.argsort()[::-1][:3]
-            e['signals'] = [f'{names[i]} = {float(row[i]):g}' for i in top[:2]]
+            e['signals'] = [f'{names[j]} = {float(row[j]):g}' for j in top[:2]]
             e['feature_deltas'] = [
-                dict(feature=names[i], value=round(float(row[i]), 3), z=round(float(delta[i]), 2))
-                for i in top
+                dict(feature=names[j], value=round(float(row[j]), 3), z=round(float(delta[j]), 2))
+                for j in top
             ]
-        else:
-            e['signals'] = []
-            e['feature_deltas'] = []
 
     return model
 

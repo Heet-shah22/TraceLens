@@ -60,8 +60,8 @@
         "incident_hits": 40,
         "incident_total": 40,
         "incident_recall": 1.0,
-        "latency_ms": 211.62,
-        "events_per_sec": 47680
+        "latency_ms": 136.42,
+        "events_per_sec": 73963
       },
       "Rules (R1-R12)": {
         "tp": 280,
@@ -77,8 +77,8 @@
         "incident_hits": 40,
         "incident_total": 40,
         "incident_recall": 1.0,
-        "latency_ms": 189.54,
-        "events_per_sec": 53233
+        "latency_ms": 99.44,
+        "events_per_sec": 101463
       },
       "IForest v1 (within-case)": {
         "tp": 81,
@@ -94,8 +94,8 @@
         "incident_hits": 28,
         "incident_total": 40,
         "incident_recall": 0.7,
-        "latency_ms": 1410.79,
-        "events_per_sec": 7152
+        "latency_ms": 909.47,
+        "events_per_sec": 11094
       },
       "IForest v1 (historical)": {
         "tp": 186,
@@ -111,8 +111,8 @@
         "incident_hits": 35,
         "incident_total": 40,
         "incident_recall": 0.875,
-        "latency_ms": 1907.34,
-        "events_per_sec": 5290
+        "latency_ms": 1320.62,
+        "events_per_sec": 7640
       },
       "IForest v2 (historical)": {
         "tp": 5,
@@ -128,8 +128,8 @@
         "incident_hits": 5,
         "incident_total": 40,
         "incident_recall": 0.125,
-        "latency_ms": 1805.2,
-        "events_per_sec": 5589
+        "latency_ms": 1341.19,
+        "events_per_sec": 7523
       },
       "Robust Z-Score (historical)": {
         "tp": 30,
@@ -145,8 +145,8 @@
         "incident_hits": 30,
         "incident_total": 40,
         "incident_recall": 0.75,
-        "latency_ms": 271.08,
-        "events_per_sec": 37221
+        "latency_ms": 163.02,
+        "events_per_sec": 61893
       },
       "Union (R1-R6 + IFv2 hist)": {
         "tp": 200,
@@ -162,8 +162,8 @@
         "incident_hits": 40,
         "incident_total": 40,
         "incident_recall": 1.0,
-        "latency_ms": 2016.82,
-        "events_per_sec": 5003
+        "latency_ms": 1477.61,
+        "events_per_sec": 6829
       },
       "Both (R1-R6 & IFv2 hist)": {
         "tp": 5,
@@ -179,8 +179,8 @@
         "incident_hits": 5,
         "incident_total": 40,
         "incident_recall": 0.125,
-        "latency_ms": 2016.82,
-        "events_per_sec": 5003
+        "latency_ms": 1477.61,
+        "events_per_sec": 6829
       }
     }
   },
@@ -190,27 +190,27 @@
       "bytes": 110488,
       "runs": [
         {
-          "parse_s": 0.0397,
-          "detect_s": 0.339,
-          "summary_s": 0.0047,
-          "total_s": 0.3834
+          "parse_s": 0.0363,
+          "detect_s": 0.2538,
+          "summary_s": 0.0028,
+          "total_s": 0.2929
         },
         {
-          "parse_s": 0.0413,
-          "detect_s": 0.2419,
-          "summary_s": 0.0035,
-          "total_s": 0.2867
+          "parse_s": 0.0265,
+          "detect_s": 0.1876,
+          "summary_s": 0.0029,
+          "total_s": 0.217
         },
         {
-          "parse_s": 0.0401,
-          "detect_s": 0.2367,
-          "summary_s": 0.005,
-          "total_s": 0.2818
+          "parse_s": 0.0298,
+          "detect_s": 0.2358,
+          "summary_s": 0.0032,
+          "total_s": 0.2689
         }
       ],
-      "median_s": 0.2867,
-      "events_per_second": 3488,
-      "peak_python_mib": 2.22,
+      "median_s": 0.2689,
+      "events_per_second": 3719,
+      "peak_python_mib": 2.19,
       "threshold": 0.682093,
       "flagged": 68,
       "stages": [
@@ -232,27 +232,27 @@
       "bytes": 1113725,
       "runs": [
         {
-          "parse_s": 0.3714,
-          "detect_s": 0.6525,
-          "summary_s": 0.0056,
-          "total_s": 1.0295
+          "parse_s": 0.2773,
+          "detect_s": 0.4029,
+          "summary_s": 0.005,
+          "total_s": 0.6853
         },
         {
-          "parse_s": 0.3372,
-          "detect_s": 0.6185,
-          "summary_s": 0.0075,
-          "total_s": 0.9632
+          "parse_s": 0.2477,
+          "detect_s": 0.5152,
+          "summary_s": 0.0064,
+          "total_s": 0.7693
         },
         {
-          "parse_s": 0.3476,
-          "detect_s": 0.551,
-          "summary_s": 0.0063,
-          "total_s": 0.905
+          "parse_s": 0.3419,
+          "detect_s": 0.4743,
+          "summary_s": 0.0048,
+          "total_s": 0.821
         }
       ],
-      "median_s": 0.9632,
-      "events_per_second": 10382,
-      "peak_python_mib": 16.7,
+      "median_s": 0.7693,
+      "events_per_second": 12999,
+      "peak_python_mib": 16.35,
       "threshold": 0.694861,
       "flagged": 150,
       "stages": [
@@ -274,27 +274,27 @@
       "bytes": 2785683,
       "runs": [
         {
-          "parse_s": 0.9913,
-          "detect_s": 1.144,
-          "summary_s": 0.0093,
-          "total_s": 2.1446
+          "parse_s": 0.7175,
+          "detect_s": 0.7329,
+          "summary_s": 0.0087,
+          "total_s": 1.4592
         },
         {
-          "parse_s": 1.0152,
-          "detect_s": 1.1793,
-          "summary_s": 0.0108,
-          "total_s": 2.2053
+          "parse_s": 0.6763,
+          "detect_s": 0.7428,
+          "summary_s": 0.0082,
+          "total_s": 1.4273
         },
         {
-          "parse_s": 0.9927,
-          "detect_s": 1.277,
-          "summary_s": 0.014,
-          "total_s": 2.2838
+          "parse_s": 0.7014,
+          "detect_s": 0.768,
+          "summary_s": 0.0084,
+          "total_s": 1.4779
         }
       ],
-      "median_s": 2.2053,
-      "events_per_second": 11336,
-      "peak_python_mib": 41.01,
+      "median_s": 1.4592,
+      "events_per_second": 17133,
+      "peak_python_mib": 40.2,
       "threshold": 0.672927,
       "flagged": 375,
       "stages": [
@@ -316,27 +316,27 @@
       "bytes": 5572371,
       "runs": [
         {
-          "parse_s": 1.7893,
-          "detect_s": 2.5689,
-          "summary_s": 0.0202,
-          "total_s": 4.3784
+          "parse_s": 1.6112,
+          "detect_s": 1.7517,
+          "summary_s": 0.0163,
+          "total_s": 3.3792
         },
         {
-          "parse_s": 2.0326,
-          "detect_s": 2.4466,
-          "summary_s": 0.0201,
-          "total_s": 4.4992
+          "parse_s": 1.6399,
+          "detect_s": 1.9734,
+          "summary_s": 0.0176,
+          "total_s": 3.6309
         },
         {
-          "parse_s": 1.698,
-          "detect_s": 2.5691,
-          "summary_s": 0.024,
-          "total_s": 4.2911
+          "parse_s": 1.5637,
+          "detect_s": 2.0972,
+          "summary_s": 0.0218,
+          "total_s": 3.6827
         }
       ],
-      "median_s": 4.3784,
-      "events_per_second": 11420,
-      "peak_python_mib": 81.26,
+      "median_s": 3.6309,
+      "events_per_second": 13771,
+      "peak_python_mib": 79.88,
       "threshold": 0.66319,
       "flagged": 750,
       "stages": [
