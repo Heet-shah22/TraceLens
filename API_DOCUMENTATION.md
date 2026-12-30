@@ -30,6 +30,13 @@ All API routes are mounted under `/api` on `http://127.0.0.1:<port>`. Every requ
 | `GET` | `/api/admin` | Admin | Lists members, active session count, and workspace ledger |
 | `POST` | `/api/admin` | Admin | Enrolls a new `viewer`, `analyst`, or `admin` account |
 | `POST` | `/api/admin/{name}/toggle` | Admin | Enables/disables an account and revokes its active sessions |
+| `GET` | `/api/admin/backups` | Admin | Lists verified local SQLite online backups |
+| `POST` | `/api/admin/backups` | Admin | Creates and verifies a new SQLite online backup outside OneDrive/repo |
+| `POST` | `/api/admin/backups/{id}/verify` | Admin | Runs `PRAGMA integrity_check`, SHA-256 check, and schema check on a backup |
+| `POST` | `/api/admin/backups/{id}/restore-isolated` | Admin | Restores backup into an isolated temp folder and verifies decryptability + ledger |
+| `GET` | `/api/cases/{cid}/access` | Admin | Reads per-case restriction flag and ACL entries |
+| `POST` | `/api/cases/{cid}/access` | Admin | Updates per-case `restricted` flag and `read`/`write` grants |
+| `POST` | `/api/cases/{cid}/bulk-review` | Analyst/Admin | Atomically applies `Open`/`Benign`/`Confirmed` to multiple flagged events |
 | `GET` | `/api/settings` | Any | Returns workspace detection config and security posture summary |
 | `POST` | `/api/settings` | Admin | Saves encrypted workspace default detection config |
 | `GET` | `/api/settings/ollama` | Any | Read-only localhost probe to `127.0.0.1:11434/api/tags` |

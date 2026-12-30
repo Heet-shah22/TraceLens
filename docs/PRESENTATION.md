@@ -49,7 +49,7 @@ Repository: https://github.com/Heet-shah22/TraceLens
 - Honest limits: local hash ledger detects row edits, not full DB rollback; no external TSA or legal admissibility claim.
 
 ## Slide 9 — Verification & Performance
-- Automated backend tests: `unittest` + `pytest` (55 passing tests).
+- Automated backend tests: `unittest` (34 tests) + `pytest` (64 passing tests).
 - Automated frontend verification: `tsc --noEmit`, Next.js static export, Playwright Chromium across all 13 modules & 9 viewports (`320px`–`1920px`).
 - Live Windows HTTP smoke test + 1k/10k/25k/50k benchmark (see `BENCHMARKS.md`).
 - Security hygiene: `npm audit` = 0 vulnerabilities; verified SQLite online backup utility.

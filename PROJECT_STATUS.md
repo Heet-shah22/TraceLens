@@ -4,9 +4,9 @@
 **Developer:** Heet Shah (B.Tech CSE — Cyber Security & Forensics, MIT-WPU Pune)  
 **Project Directory:** `<workspace>\TraceLens` (outside OneDrive and outside system sync folders)  
 **Git Remote:** `https://github.com/Heet-shah22/TraceLens.git`  
-**Base Verified Commit (`main`):** `1e693b8304d14fdaeac7887ef5b37bfe838873bc` (preserved untouched)  
-**Active Branch:** `develop` (local commits ready for review; not pushed)  
-**Live Local URL:** `http://127.0.0.1:8765/` (fresh vault ready for administrator setup)
+**Base Published Commit (`main`):** `93b6424` (PR #1 merged on GitHub; CI runs `52733818217` and `52734318123` green)  
+**Active Branch:** `fix/review-findings-and-upgrades` (local commits pending review; not pushed)  
+**Live Local URL:** `http://127.0.0.1:8765/`
 
 ## Current Phase
 
@@ -29,7 +29,7 @@ All planned phases (1–16) completed, verified, and committed locally on `devel
 | Check | Result |
 | --- | --- |
 | `python -m unittest tests.test_core -v` | **34/34 passed** |
-| `python -m pytest tests -q` | **55/55 passed** (1 Starlette `httpx2` deprecation warning) |
+| `python -m pytest tests -q` | **64/64 passed** (includes `R6` independent window, `R7` shift TZ/weekend, strict baseline validation, feedback warnings, per-case ACL, bulk review, backup/isolated restore, real OS process restart persistence; 1 Starlette `httpx2` warning) |
 | `cd ui && npm run check` | **0 errors** (`tsc --noEmit`) |
 | `cd ui && npm run build` | **Passed** (`next build --webpack`, static export `ui/out/`) |
 | `cd ui && npm audit` | **0 vulnerabilities** |
@@ -38,7 +38,7 @@ All planned phases (1–16) completed, verified, and committed locally on `devel
 | Northstar demo reproduction | `2,319` events, `87` unique IPs, `73` flagged (`66` rules, `35` ML, `28` overlap), `13` critical |
 | Multi-page PDF visual check | **3/3 pages** (`Page 1 of 3` – `Page 3 of 3`), all 11 sections rendered cleanly |
 | `tools.backup` SQLite online backup | Passed (`PRAGMA integrity_check = ok`, refuses OneDrive paths) |
-| 50,000-event wall-clock benchmark | Optimized median **3.6309 s** (`13,771 events/s`), **79.88 MiB** peak Python heap (A/B vs `1e693b8`: `2.9172 s` vs `3.9701 s` in same session) |
+| 50,000-event wall-clock benchmark | Latest 4-size run: median **3.9654 s** (`12,609 events/s`), **79.97 MiB** peak Python heap (A/B vs `1e693b8`: `2.9172 s` vs `3.9701 s` in same session) |
 
 ## Pending / Future Work
 
