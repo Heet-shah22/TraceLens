@@ -1,0 +1,220 @@
+const {
+  chromium
+} = require('playwright');
+const {
+  spawn
+} = require('node:child_process');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'),
+  path = require('node:path');
+const read = require('node:readline');
+
+async function main() {
+  const python = spawn(process.env.PYTHON || 'python', ['-u', '-m', 'tests.bridge'], {
+    cwd: path.join(__dirname, '..'),
+    stdio: ['pipe', 'pipe', 'inherit']
+  });
+  const pending = new Map();
+  let serial = 0;
+  read.createInterface({
+    input: python.stdout
+  }).on('line', line => {
+    const r = JSON.parse(line);
+    pending.get(r.id)(r);
+    pending.delete(r.id);
+  });
+  const browser = await chromium.launch({
+    executablePath: process.env.TL_CHROMIUM || undefined
+  });
+  const page = await browser.newPage({
+    viewport: {
+      width: 1440,
+      height: 990
+    },
+    reducedMotion: 'reduce'
+  });
+  const failures = [];
+  page.on('pageerror', err => {
+    console.error(err.message);
+    failures.push(err.message);
+  });
+  page.on('console', msg => {
+    if (msg.type() === 'error') console.log('console', msg.text().slice(0, 150));
+  });
+  await page.route('**/*', async route => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.origin !== 'http://localhost') return route.abort();
+    const q = {
+      id: ++serial,
+      path: url.pathname + url.search,
+      method: req.method(),
+      headers: await req.allHeaders(),
+      data: req.postDataBuffer()?.toString('base64') || ''
+    };
+    const result = await new Promise(resolve => {
+      pending.set(q.id, resolve);
+      python.stdin.write(JSON.stringify(q) + '\n');
+    });
+    if (result.status >= 400) console.log(q.method, q.path, result.status, Buffer.from(result.body, 'base64').toString().slice(0, 150));
+    await route.fulfill({
+      status: result.status,
+      headers: result.headers,
+      body: Buffer.from(result.body, 'base64')
+    });
+  });
+  const btn = name => page.getByRole('button', {
+    name,
+    exact: true
+  });
+  const text = t => page.getByText(t, {
+    exact: true
+  }).first();
+  const nav = name => page.locator('nav button').filter({
+    hasText: name
+  }).click();
+  const snap = async name => {
+    if (process.env.TL_SHOTS) await page.screenshot({
+      path: path.join(process.env.TL_SHOTS, name + '.png')
+    });
+  };
+  const idle = () => page.locator('.progress').waitFor({
+    state: 'hidden'
+  });
+  const note = 'Check this sign-in with the account owner.';
+  const pass = 'only for isolated browser tests';
+  const signin = async name => {
+    await btn(name).waitFor();
+    await idle();
+    await page.locator('[name=name]').fill('analyst');
+    await page.locator('[name=password]').fill(pass);
+    await btn(name).click();
+    await idle();
+  };
+  try {
+    await page.goto('http://localhost/', {
+      timeout: 120000
+    });
+    await signin('Create workspace');
+    await btn('Load demo case').click();
+    await text('Investigation overview').waitFor();
+    await idle();
+    assert.equal(await page.locator('.stat b').first().innerText(), '2,319');
+    await page.waitForFunction(() => document.querySelectorAll('.recharts-area-curve').length > 0);
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(850);
+    await snap('Overview');
+    console.log('PASS setup, synthetic import and chart rendering');
+    for (const width of [1280, 1024, 768, 390, 320]) {
+      await page.setViewportSize({
+        width,
+        height: 920
+      });
+      await page.waitForTimeout(530);
+      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) console.log('Overflow', await page.evaluate(() => [document.documentElement.scrollWidth, ...[...document.querySelectorAll('body *')].filter(x => x.getBoundingClientRect().right > innerWidth && !x.closest('.scroll')).slice(0, 10).map(x => [x.tagName, x.getAttribute('class'), x.getBoundingClientRect().right])]));
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'overflow ' + width);
+      if (width === 390) await snap('Mobile');
+    }
+    await page.setViewportSize({
+      width: 1440,
+      height: 990
+    });
+    await page.locator('.plot').click({
+      position: {
+        x: 210,
+        y: 90
+      }
+    });
+    await text('Event timeline').waitFor();
+    assert((await page.locator('input[type=datetime-local]').first().inputValue()).length > 0);
+    await nav('Overview');
+    await page.getByLabel('Time resolution').selectOption('48');
+    await page.locator('.levelList button').first().click();
+    assert.equal(await page.getByLabel('Severity', {
+      exact: true
+    }).inputValue(), 'Critical');
+    await page.locator('tbody tr').first().click();
+    await btn('Bookmark').click();
+    await btn('Remove bookmark').waitFor();
+    await page.locator('textarea').fill(note);
+    await btn('Save note').click();
+    await text(note).waitFor();
+    await page.getByLabel('Disposition').selectOption('Confirmed');
+    await idle();
+    await snap('Detail');
+    await btn('Close details').click();
+    await nav('Notes');
+    await text(note).waitFor();
+    assert.equal(await page.locator('tbody tr').count(), 1);
+    console.log('PASS 5 responsive widths, filters, bookmarks, notes, review');
+    await nav('Relationships');
+    await page.locator('.network g').first().click();
+    await text('Event timeline').waitFor();
+    assert((await page.locator('tbody tr').count()) > 0);
+    await nav('Findings');
+    await page.locator('.compare button').last().click();
+    assert.equal(await page.getByLabel('Event subset').inputValue(), 'Model only');
+    await nav('Evidence');
+    await btn('Verify').first().click();
+    await text('Verified').waitFor();
+    await idle();
+    await nav('Reports');
+    for (const f of ['PDF', 'JSON', 'CSV']) {
+      const [dl] = await Promise.all([page.waitForEvent('download'), btn(f).click()]);
+      assert((await dl.suggestedFilename()).endsWith('.' + f.toLowerCase()));
+      assert(fs.statSync(await dl.path()).size > 500);
+      if (f === 'PDF' && process.env.TL_SHOTS) await dl.saveAs(path.join(process.env.TL_SHOTS, 'CaseReport.pdf'));
+      await idle();
+    }
+    console.log('PASS graph drilldown, model-only filter, integrity and 3 downloads');
+    await nav('Notes');
+    await btn('Close case').click();
+    await btn('Reopen case').click();
+    await idle();
+    await btn('New case').click();
+    await page.locator('[name=name]').fill('Imported files');
+    await page.locator('input[type=file]').setInputFiles([{
+      name: 'one.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('timestamp,ip,user,action,status\n1700000000,192.0.2.3,newuser,login,failed')
+    }, {
+      name: 'two.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{"time":1700000002,"user":"newuser","action":"grant_admin"}')
+    }]);
+    await page.getByRole('checkbox').check();
+    await btn('Analyze files').click();
+    await page.locator('.meta').getByText('Imported files').waitFor();
+    assert.equal(await page.locator('.stat b').first().innerText(), '2');
+    await nav('Timeline');
+    await page.getByLabel('Search events').fill('grant_admin');
+    assert.equal(await page.locator('tbody tr').count(), 1);
+    await page.getByLabel('Select case').selectOption({
+      index: 1
+    });
+    await text('2,319').waitFor();
+    await nav('Team');
+    await page.locator('form [name=name]').fill('inspector');
+    await page.locator('form [name=password]').fill(pass);
+    await btn('Add account').click();
+    await btn('Disable').click();
+    await btn('Enable').waitFor();
+    await idle();
+    await page.getByTitle('Sign out').click();
+    await signin('Sign in');
+    await text('Investigation overview').waitFor();
+    assert.equal(failures.length, 0);
+    console.log('PASS close, reopen, multi-file upload, search, switch, team access, logout and login');
+  } catch (e) {
+    await snap('Error');
+    console.error((await page.locator('body').innerText()).slice(0, 740));
+    throw e;
+  } finally {
+    await browser.close();
+    python.stdin.end();
+  }
+}
+main().catch(e => {
+  console.error(e);
+  process.exit(1);
+});

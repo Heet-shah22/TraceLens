@@ -1,0 +1,93 @@
+import hashlib
+import json
+import os
+import sqlite3
+import zlib
+from contextlib import contextmanager
+from datetime import datetime,timezone
+from pathlib import Path
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+def utc():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z')
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def seal(key, tag, data):
+    nonce = os.urandom(12)
+    return nonce + AESGCM(key).encrypt(nonce,data,tag.encode())
+
+
+def unseal(key, tag, data):
+    return AESGCM(key).decrypt(data[:12],data[12:],tag.encode())
+
+
+def pack(key, tag, obj):
+    raw = json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
+    return seal(key,tag,zlib.compress(raw,3))
+
+
+def unpack(key, tag, data):
+    return json.loads(zlib.decompress(unseal(key,tag,data)))
+
+
+def derive(password, salt):
+    return Scrypt(salt=salt,length=32,n=2**17,r=8,p=1).derive(password.encode())
+
+
+def enroll(db, key, name, password, role):
+    salt = os.urandom(16)
+    wrapped = seal(derive(password,salt),f'{name}|{role}',key)
+    db.execute('INSERT INTO users(name,role,salt,wrapped) VALUES (?,?,?,?)',(name,role,salt,wrapped))
+
+
+def init(path):
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with connect(path) as db:
+        db.executescript(Path(__file__).with_name('schema.sql').read_text(encoding='utf8'))
+
+
+@contextmanager
+def connect(path,write=False):
+    db = sqlite3.connect(path,timeout=15)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute('PRAGMA foreign_keys=ON')
+        if write:
+            db.execute('BEGIN IMMEDIATE')
+        else:
+            db.execute('BEGIN')
+        yield db
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def record(db,key,user,action,case=None,detail=''):
+    last = db.execute('SELECT digest FROM ledger ORDER BY seq DESC LIMIT 1').fetchone()
+    prev = last[0] if last else '0'*64
+    at = utc()
+    tag = f'{prev}|{case}|{at}'
+    entry = pack(key,tag,dict(actor=user,action=action,detail=detail))
+    sha = digest(tag.encode()+entry)
+    db.execute('INSERT INTO ledger(case_id,at,entry,previous,digest) VALUES(?,?,?,?,?)',
+               (case,at,entry,prev,sha))
+
+
+def history(db,key,case=None):
+    prev,valid,items = '0'*64,True,[]
+    for row in db.execute('SELECT * FROM ledger ORDER BY seq'):
+        tag = f'{row["previous"]}|{row["case_id"]}|{row["at"]}'
+        valid &= prev==row['previous'] and digest(tag.encode()+row['entry'])==row['digest']
+        prev = row['digest']
+        obj = unpack(key,tag,row['entry'])
+        if case is None or row['case_id']==case:
+            items.append(dict(**obj,time=row['at'],digest=prev,case=row['case_id'],seq=row['seq']))
+    return dict(valid=valid,entries=items[::-1],head=prev)
