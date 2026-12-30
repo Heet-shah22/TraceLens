@@ -61,7 +61,7 @@ Full confusion matrices, accuracy, precision, recall, F1, FPR, FNR, incident rec
 - **Northstar demo reproduction**: 2,319 events, 87 unique IPs, 73 flagged (66 rules, 35 ML, 28 both), 13 critical, 36 high, 7 medium, 17 low.
 - **Within-case baseline (`seeds 31–35`)**: Rules F1 `0.590`; Forest F1 `0.079`; Union F1 `0.516` (+87 FP, 0 TP gain).
 - **Held-out independent evaluation (`train 101–103`, `test 201–205`)**: `Rules (R1-R6)` achieved 100% incident recall (F1 `0.580`); `IForest v1` historical baseline reached F1 `0.512` (87.5% incident recall, vs `0.297` within-case); `IForest v2` dropped to F1 `0.019` (feature dilution).
-- **Throughput & Memory (HP 15s, Ryzen 5 5500U)**: 50,000 events processed in median `4.3784 s` (`11,420 events/s`) with `81.26 MiB` peak Python heap (excluding I/O, encryption, transfer, and browser rendering).
+- **Throughput & Memory (Windows 11 64-bit, 6-core AMD laptop)**: 50,000 events processed in optimized median `3.6309 s` (`13,771 events/s`) with `79.88 MiB` peak Python heap in the 4-size run (and `2.9172 s` vs `3.9701 s` for `1e693b8` in back-to-back A/B testing; excludes I/O, encryption, transfer, and browser rendering).
 
 ## 10. Limitations
 

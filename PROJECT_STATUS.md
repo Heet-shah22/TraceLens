@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-30  
 **Developer:** Heet Shah (B.Tech CSE — Cyber Security & Forensics, MIT-WPU Pune)  
-**Project Directory:** `C:\Users\Heets\Desktop\git hub project\TraceLens`  
+**Project Directory:** `<workspace>\TraceLens` (outside OneDrive and outside system sync folders)  
 **Git Remote:** `https://github.com/Heet-shah22/TraceLens.git`  
 **Base Verified Commit (`main`):** `1e693b8304d14fdaeac7887ef5b37bfe838873bc` (preserved untouched)  
 **Active Branch:** `develop` (local commits ready for review; not pushed)  
@@ -14,7 +14,7 @@ All planned phases (1–16) completed, verified, and committed locally on `devel
 
 ## Completed Work
 
-- **Environment & Clone**: Verified active Windows Desktop directory (`C:\Users\Heets\Desktop\git hub project\TraceLens`, outside OneDrive), cloned from GitHub without modifying any other projects or fallback Codex copies. Created `.venv`, installed `requirements-dev.txt`, pinned `scikit-learn>=1.6,<1.10` (`1.9.1`) to resolve Windows 11 Smart App Control block on `1.10.0`.
+- **Environment & Clone**: Verified active local project directory (`<workspace>\TraceLens`, outside OneDrive), cloned from GitHub without modifying any other projects. Created `.venv`, installed `requirements-dev.txt`, pinned `scikit-learn>=1.6,<1.10` (`1.9.1`) to resolve Windows 11 Smart App Control block on `1.10.0`.
 - **Security Patch**: Fixed single npm high-severity advisory (`es-toolkit` 1.53.0 → 1.54.0 via `npm audit fix`; `0 vulnerabilities` remaining). Added filename traversal/reserved-name rejection, case-normalized admin toggle, and `X-Frame-Options: DENY`.
 - **Detection Engine (`server/detect.py`)**: Preserved `R1`–`R6` identically (`2,319` / `87` / `73` / `13` Northstar baseline). Added opt-in `R7`–`R12`, safe literal custom rules (`C1`–`C16`), configurable thresholds, deduplication tracking, contextual MITRE ATT&CK references, and Union-Find cross-file incident clustering.
 - **Modular ML Engine (`server/ml.py` + `tools/evaluate_ml.py`)**: Added `iforest_v1` (baseline), `iforest_v2` (14 features), `robust_zscore` (MAD), historical clean-baseline fitting interface, score distribution histogram, z-score feature deviation bars, live analyst feedback table, and optional read-only localhost Ollama health check.
@@ -38,7 +38,7 @@ All planned phases (1–16) completed, verified, and committed locally on `devel
 | Northstar demo reproduction | `2,319` events, `87` unique IPs, `73` flagged (`66` rules, `35` ML, `28` overlap), `13` critical |
 | Multi-page PDF visual check | **3/3 pages** (`Page 1 of 3` – `Page 3 of 3`), all 11 sections rendered cleanly |
 | `tools.backup` SQLite online backup | Passed (`PRAGMA integrity_check = ok`, refuses OneDrive paths) |
-| 50,000-event wall-clock benchmark | Median **4.3784 s** (`11,420 events/s`), **81.26 MiB** peak Python heap |
+| 50,000-event wall-clock benchmark | Optimized median **3.6309 s** (`13,771 events/s`), **79.88 MiB** peak Python heap (A/B vs `1e693b8`: `2.9172 s` vs `3.9701 s` in same session) |
 
 ## Pending / Future Work
 
