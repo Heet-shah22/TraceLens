@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict, deque
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
 
@@ -74,6 +74,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     'r6_window': 300,
     'r7_start_hour': 0,
     'r7_end_hour': 5,
+    'r7_tz_offset': 0,
+    'r7_workdays_only': False,
     'r8_ips': 3,
     'r8_window': 600,
     'r9_count': 5,
@@ -111,6 +113,7 @@ def normalize_config(raw: dict[str, Any] | None) -> dict[str, Any]:
 
     cfg['extended_rules'] = bool(raw.get('extended_rules', False))
     cfg['deduplicate'] = bool(raw.get('deduplicate', False))
+    cfg['r7_workdays_only'] = bool(raw.get('r7_workdays_only', False))
     clamp_int('r1_count', 2, 100)
     clamp_int('r1_window', 30, 3600)
     clamp_int('r2_count', 1, 50)
@@ -119,6 +122,7 @@ def normalize_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     clamp_int('r6_window', 30, 3600)
     clamp_int('r7_start_hour', 0, 23)
     clamp_int('r7_end_hour', 0, 23)
+    clamp_int('r7_tz_offset', -720, 840)
     clamp_int('r8_ips', 2, 50)
     clamp_int('r8_window', 30, 7200)
     clamp_int('r9_count', 2, 100)
@@ -242,6 +246,8 @@ def analyze(
                     ip_failures_total[eip] += 1
 
     attempts: dict[str, deque[tuple[float, str, str]]] = defaultdict(deque)
+    r6_attempts: dict[str, deque[tuple[float, str, str]]] = defaultdict(deque)
+    r6_names: dict[str, Counter[str]] = defaultdict(Counter)
     matching: dict[tuple[str, str], deque[tuple[float, str]]] = defaultdict(deque)
     recent: dict[str, deque[float]] = defaultdict(deque)
     names: dict[str, Counter[str]] = defaultdict(Counter)
@@ -261,6 +267,8 @@ def analyze(
     r2_n, r2_w = cfg['r2_count'], cfg['r2_window']
     r6_n, r6_w = cfg['r6_accounts'], cfg['r6_window']
     r7_s, r7_e = cfg['r7_start_hour'], cfg['r7_end_hour']
+    r7_tz = timezone(timedelta(minutes=cfg['r7_tz_offset']))
+    r7_workdays_only = cfg['r7_workdays_only']
     r8_n, r8_w = cfg['r8_ips'], cfg['r8_window']
     r9_n, r9_w = cfg['r9_count'], cfg['r9_window']
     r10_n, r10_w = cfg['r10_count'], cfg['r10_window']
@@ -305,6 +313,15 @@ def analyze(
                 known[who] -= 1
                 if not known[who]:
                     del known[who]
+        # Independent R6 sliding window so r6_window < / == / > r1_window all behave accurately.
+        r6_win = r6_attempts[ip]
+        r6_known = r6_names[ip]
+        while r6_win and r6_win[0][0] < now - r6_w:
+            _, old_who, _ = r6_win.popleft()
+            if old_who:
+                r6_known[old_who] -= 1
+                if not r6_known[old_who]:
+                    del r6_known[old_who]
         while same and same[0][0] < now - r2_w:
             same.popleft()
         while activity and activity[0] < now - 300:
@@ -341,24 +358,18 @@ def analyze(
         context: list[str] = []
         if kind == 'failure' and ip:
             failures.append((now, user, e['id']))
+            r6_win.append((now, user, e['id']))
             if user:
                 same.append((now, e['id']))
                 known[user] += 1
+                r6_known[user] += 1
             if len(failures) >= r1_n:
                 rules.append('R1')
                 context.extend(failures[-j][2] for j in range(2, min(len(failures) + 1, 6)))
-            if len(known) >= r6_n:
-                # Match original R6 window semantics (uses r6_window when customized, otherwise shared r1_w)
-                if r6_w == r1_w:
-                    rules.append('R6')
-                    if 'R1' not in rules:
-                        context.extend(row[2] for row in list(failures)[:-1])
-                else:
-                    recent_users = {u for ts_, u, _ in failures if u and ts_ >= now - r6_w}
-                    if len(recent_users) >= r6_n:
-                        rules.append('R6')
-                        if 'R1' not in rules:
-                            context.extend(rid for ts_, _, rid in list(failures)[:-1] if ts_ >= now - r6_w)
+            if len(r6_known) >= r6_n:
+                rules.append('R6')
+                if 'R1' not in rules:
+                    context.extend(row[2] for row in list(r6_win)[:-1])
         if kind == 'success' and ip and user:
             if len(same) >= r2_n:
                 rules.append('R2')
@@ -369,8 +380,12 @@ def analyze(
 
         # Extended defensive rules (R7–R12)
         if ext:
-            if kind in ('failure', 'success') and _in_hour_window(t.hour, r7_s, r7_e):
-                rules.append('R7')
+            if kind in ('failure', 'success'):
+                local_t = t.astimezone(r7_tz)
+                off_hour = _in_hour_window(local_t.hour, r7_s, r7_e)
+                weekend = r7_workdays_only and local_t.weekday() >= 5
+                if off_hour or weekend:
+                    rules.append('R7')
             if kind in ('failure', 'success') and user and ip and multi_ip_n >= r8_n:
                 rules.append('R8')
                 ctx_ids = [rid for _, _, rid in user_ips[user] if rid != e['id']][-4:]
@@ -428,7 +443,7 @@ def analyze(
         e['rules'] = rules
         e['context'] = context
         e['failures'] = len(failures)
-        e['accounts'] = len(known)
+        e['accounts'] = len(r6_known)
         e['matching'] = len(same) if kind != 'success' else len(context)
         e['ml'] = False
         e['anomaly'] = None

@@ -1,9 +1,11 @@
 """Independent scientific ML evaluation and multi-size performance benchmark.
 
 1. Preserves the exact original controlled baseline study (seeds 31-35, 10,030 events).
-2. Evaluates within-case vs independent benign historical baselines (zero train/test leakage)
-   across event-level AND incident-level metrics, plus peak memory via tracemalloc.
-3. Benchmarks full pipeline (parse + sort + detect + summarize) at 1k, 10k, 25k, and 50k events.
+2. Evaluates within-case vs time-separated clean benign historical baselines
+   (Week 1 train seeds 101-103: 5,820 events -> Week 4 unseen test seeds 201-205: 10,090 events)
+   with explicit overlap audit (0 exact record overlaps, 0 timestamp overlaps).
+3. Measures every detector's wall-clock latency directly with zero estimated multipliers.
+4. Benchmarks full pipeline (parse + sort + detect + summarize) at 1k, 10k, 25k, and 50k events.
 """
 from __future__ import annotations
 
@@ -12,7 +14,7 @@ import platform
 import random
 import statistics
 import tracemalloc
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
@@ -27,14 +29,14 @@ from server.ingest import parse
 from tools.benchmark import study as baseline_study
 
 
-def _build_batch(seed: int, include_attacks: bool = True, n_ordinary: int = 1900):
+def _build_batch(seed: int, include_attacks: bool = True, n_ordinary: int = 1900, base_epoch: int = 1700000000):
     rng = random.Random(seed)
     rows = []
     truth: set[int] = set()
     incident_map: dict[int, int] = {}
 
     def add(t, addr, user, action, status, inc_id=0):
-        rows.append(dict(time=1700000000 + t, ip=addr, user=user, action=action, status=status))
+        rows.append(dict(time=base_epoch + t, ip=addr, user=user, action=action, status=status))
         rec = len(rows)
         if inc_id:
             truth.add(rec)
@@ -42,21 +44,24 @@ def _build_batch(seed: int, include_attacks: bool = True, n_ordinary: int = 1900
 
     for _ in range(n_ordinary):
         i = rng.randint(1, 28)
-        add(rng.randrange(86400), f'192.0.2.{i}', f'user{i}', rng.choice(['login', 'logout', 'file_read']), 'success')
-    # Benign confounders (retries, approved role change, occasional 403)
+        # Ordinary daytime-biased activity (roughly 06:00-22:00 UTC) plus small uniform noise
+        sec = int(rng.triangular(0, 86399, 50400)) if rng.random() < 0.85 else rng.randrange(86400)
+        add(sec, f'192.0.2.{i}', f'user{i}', rng.choice(['login', 'logout', 'file_read']), 'success')
+
+    # Benign confounders (retries, approved role change, occasional 403) with seed-jittered timing
     for j in range(5):
-        sec = 6000 * j + 500
+        sec = 6000 * j + 500 + rng.randrange(0, 900)
         for i in range(5):
             add(sec + i, f'198.51.100.{j + 1}', 'office', 'login', 'failed')
         add(sec + 10, f'198.51.100.{j + 1}', 'office', 'login', 'success')
-        add(sec + 20, '192.0.2.4', 'user4', 'grant_admin', 'success')
-        add(sec + 40, '192.0.2.9', 'user9', 'http', '403')
+        add(sec + 20 + rng.randrange(0, 30), '192.0.2.4', 'user4', 'grant_admin', 'success')
+        add(sec + 40 + rng.randrange(0, 30), '192.0.2.9', 'user9', 'http', '403')
 
     if include_attacks:
         # Scenario A: targeted brute-force -> success -> privilege change -> access
         for j in range(6):
             inc_id = j + 1
-            sec = 7000 * j + 1200
+            sec = 7000 * j + 1200 + rng.randrange(0, 600)
             addr = f'203.0.113.{j + 10}'
             for i in range(8):
                 add(sec + 10 * i, addr, 'staff', 'login', 'failed', inc_id)
@@ -66,7 +71,7 @@ def _build_batch(seed: int, include_attacks: bool = True, n_ordinary: int = 1900
         # Scenario B: password spray across 5 distinct accounts
         for j in range(2):
             inc_id = 7 + j
-            sec = 20000 * j + 3300
+            sec = 20000 * j + 3300 + rng.randrange(0, 600)
             addr = f'203.0.113.{j + 120}'
             for i in range(5):
                 add(sec + 15 * i, addr, f'user{i + 1}', 'login', 'failed', inc_id)
@@ -90,7 +95,6 @@ def _extract_raw_features(events: list[dict], need_v2: bool = True):
             ip_actions[e['ip']].add(e['action'] or e['kind'])
             if e['kind'] == 'failure':
                 ip_fails[e['ip']] += 1
-    from collections import deque
     attempts, recent, burst_win, user_ips = (defaultdict(deque) for _ in range(4))
     names, user_ip_counts = defaultdict(Counter), defaultdict(Counter)
     last_t = {}
@@ -189,39 +193,47 @@ def _score_metrics(runs_counts: list[dict], total_incidents: int, incident_hits:
 
 
 def independent_study():
-    # Clean historical benign training pool (seeds 101-103) — ZERO attack incidents.
+    # Time-separated clean historical benign training pool: Week 1 (days 0, 1, 2) -> 5,820 events.
+    train_events_all = []
     train_v1_rows, train_v2_rows = [], []
-    for s in (101, 102, 103):
-        ev, _, _, _ = _build_batch(s, include_attacks=False)
+    for idx, s in enumerate((101, 102, 103)):
+        day_base = 1700000000 + idx * 86400
+        ev, _, _, _ = _build_batch(s, include_attacks=False, base_epoch=day_base)
+        train_events_all.extend(ev)
         train_v1_rows.extend(_extract_raw_features(ev, need_v2=False))
         train_v2_rows.extend(_extract_raw_features(ev, need_v2=True))
     train_v1 = ml_engine._transform_matrix(train_v1_rows, 'iforest_v1')
     train_v2 = ml_engine._transform_matrix(train_v2_rows, 'iforest_v2')
 
-    # Unseen evaluation batches (seeds 201-205) — separate from training AND from original seeds 31-35.
+    # Completely separate future evaluation period: Week 4 (days 21..25) -> 10,090 events.
     methods = [
         'Rules (R1-R6)',
         'Rules (R1-R12)',
+        'Rules (R1-R12 shift IST)',
         'IForest v1 (within-case)',
         'IForest v1 (historical)',
         'IForest v2 (historical)',
         'Robust Z-Score (historical)',
+        'Union (R1-R6 + IFv1 hist)',
+        'Both (R1-R6 & IFv1 hist)',
         'Union (R1-R6 + IFv2 hist)',
         'Both (R1-R6 & IFv2 hist)',
     ]
     counts = {m: [] for m in methods}
     inc_hits = {m: 0 for m in methods}
     timings = {m: 0.0 for m in methods}
+    test_events_all = []
     total_incidents = 0
     total_events = 0
     total_positives = 0
 
-    for seed in range(201, 206):
-        base_events, truth, inc_map, n_rows = _build_batch(seed, include_attacks=True)
+    for idx, seed in enumerate(range(201, 206)):
+        day_base = 1700000000 + (21 + idx) * 86400
+        base_events, truth, inc_map, n_rows = _build_batch(seed, include_attacks=True, base_epoch=day_base)
+        test_events_all.extend(base_events)
         total_events += n_rows
         total_positives += len(truth)
-        incs = set(inc_map.values())
-        total_incidents += len(incs)
+        total_incidents += len(set(inc_map.values()))
 
         def eval_one(name: str, pred: set[int], ms: float):
             tp = len(truth & pred)
@@ -229,53 +241,90 @@ def independent_study():
             inc_hits[name] += len({inc_map[r] for r in (truth & pred)})
             timings[name] += ms
 
-        # 1. Rules (R1-R6) + IForest v1 within-case
-        ev1 = [dict(e) for e in base_events]
+        # Direct measurement: Rules (R1-R6) ONLY (ml_mode='off')
+        ev_r6 = [dict(e) for e in base_events]
         t0 = perf_counter()
-        analyze(ev1, dict(extended_rules=False, ml_mode='iforest_v1'))
-        dt1 = (perf_counter() - t0) * 1000
-        r6 = {e['record'] for e in ev1 if e['rules']}
-        ifv1_wc = {e['record'] for e in ev1 if e['ml']}
-        eval_one('Rules (R1-R6)', r6, dt1 * 0.15)
-        eval_one('IForest v1 (within-case)', ifv1_wc, dt1)
+        analyze(ev_r6, dict(extended_rules=False, ml_mode='off'))
+        dt_r6 = (perf_counter() - t0) * 1000
+        r6 = {e['record'] for e in ev_r6 if e['rules']}
+        eval_one('Rules (R1-R6)', r6, dt_r6)
 
-        # 2. Rules (R1-R12 Extended)
-        ev2 = [dict(e) for e in base_events]
+        # Direct measurement: Rules (R1-R12) UTC default
+        ev_r12 = [dict(e) for e in base_events]
         t0 = perf_counter()
-        analyze(ev2, dict(extended_rules=True, ml_mode='off'))
-        dt2 = (perf_counter() - t0) * 1000
-        r12 = {e['record'] for e in ev2 if e['rules']}
-        eval_one('Rules (R1-R12)', r12, dt2)
+        analyze(ev_r12, dict(extended_rules=True, ml_mode='off'))
+        dt_r12 = (perf_counter() - t0) * 1000
+        r12 = {e['record'] for e in ev_r12 if e['rules']}
+        eval_one('Rules (R1-R12)', r12, dt_r12)
 
-        # 3. IForest v1 (historical benign baseline)
-        ev3 = [dict(e) for e in base_events]
+        # Direct measurement: Rules (R1-R12) shift-aware (IST UTC+05:30, off-hours 00:00-05:00 local)
+        ev_r12_ist = [dict(e) for e in base_events]
         t0 = perf_counter()
-        analyze(ev3, dict(extended_rules=False, ml_mode='iforest_v1'), train_matrix=train_v1)
-        dt3 = (perf_counter() - t0) * 1000
-        ifv1_h = {e['record'] for e in ev3 if e['ml']}
-        eval_one('IForest v1 (historical)', ifv1_h, dt3)
+        analyze(ev_r12_ist, dict(extended_rules=True, ml_mode='off', r7_tz_offset=330))
+        dt_r12_ist = (perf_counter() - t0) * 1000
+        r12_ist = {e['record'] for e in ev_r12_ist if e['rules']}
+        eval_one('Rules (R1-R12 shift IST)', r12_ist, dt_r12_ist)
 
-        # 4. IForest v2 (14-feature historical benign baseline)
-        ev4 = [dict(e) for e in base_events]
+        # Direct measurement: IForest v1 (within-case)
+        ev_wc = [dict(e) for e in base_events]
         t0 = perf_counter()
-        analyze(ev4, dict(extended_rules=False, ml_mode='iforest_v2'), train_matrix=train_v2)
-        dt4 = (perf_counter() - t0) * 1000
-        ifv2_h = {e['record'] for e in ev4 if e['ml']}
-        eval_one('IForest v2 (historical)', ifv2_h, dt4)
+        analyze(ev_wc, dict(extended_rules=False, ml_mode='iforest_v1'))
+        dt_wc = (perf_counter() - t0) * 1000
+        ifv1_wc = {e['record'] for e in ev_wc if e['ml']}
+        eval_one('IForest v1 (within-case)', ifv1_wc, dt_wc)
 
-        # 5. Robust Z-Score (MAD historical benign baseline)
-        ev5 = [dict(e) for e in base_events]
+        # Direct measurement: IForest v1 (historical benign baseline)
+        ev_h1 = [dict(e) for e in base_events]
         t0 = perf_counter()
-        analyze(ev5, dict(extended_rules=False, ml_mode='robust_zscore'), train_matrix=train_v2)
-        dt5 = (perf_counter() - t0) * 1000
-        rz_h = {e['record'] for e in ev5 if e['ml']}
-        eval_one('Robust Z-Score (historical)', rz_h, dt5)
+        analyze(ev_h1, dict(extended_rules=False, ml_mode='iforest_v1'), train_matrix=train_v1)
+        dt_h1 = (perf_counter() - t0) * 1000
+        ifv1_h = {e['record'] for e in ev_h1 if e['ml']}
+        eval_one('IForest v1 (historical)', ifv1_h, dt_h1)
 
-        eval_one('Union (R1-R6 + IFv2 hist)', r6 | ifv2_h, dt1 * 0.15 + dt4)
-        eval_one('Both (R1-R6 & IFv2 hist)', r6 & ifv2_h, dt1 * 0.15 + dt4)
+        # Direct measurement: IForest v2 (14-feature historical benign baseline)
+        ev_h2 = [dict(e) for e in base_events]
+        t0 = perf_counter()
+        analyze(ev_h2, dict(extended_rules=False, ml_mode='iforest_v2'), train_matrix=train_v2)
+        dt_h2 = (perf_counter() - t0) * 1000
+        ifv2_h = {e['record'] for e in ev_h2 if e['ml']}
+        eval_one('IForest v2 (historical)', ifv2_h, dt_h2)
+
+        # Direct measurement: Robust Z-Score (MAD historical benign baseline)
+        ev_rz = [dict(e) for e in base_events]
+        t0 = perf_counter()
+        analyze(ev_rz, dict(extended_rules=False, ml_mode='robust_zscore'), train_matrix=train_v2)
+        dt_rz = (perf_counter() - t0) * 1000
+        rz_h = {e['record'] for e in ev_rz if e['ml']}
+        eval_one('Robust Z-Score (historical)', rz_h, dt_rz)
+
+        # Direct combined wall-clock sums (independent R6 run + independent ML run)
+        eval_one('Union (R1-R6 + IFv1 hist)', r6 | ifv1_h, dt_r6 + dt_h1)
+        eval_one('Both (R1-R6 & IFv1 hist)', r6 & ifv1_h, dt_r6 + dt_h1)
+        eval_one('Union (R1-R6 + IFv2 hist)', r6 | ifv2_h, dt_r6 + dt_h2)
+        eval_one('Both (R1-R6 & IFv2 hist)', r6 & ifv2_h, dt_r6 + dt_h2)
+
+    # Explicit train/test overlap audit
+    train_rec_keys = {(e['time'], e['ip'], e['user'], e['action'], e['status']) for e in train_events_all}
+    test_rec_keys = {(e['time'], e['ip'], e['user'], e['action'], e['status']) for e in test_events_all}
+    train_ts = {e['time'] for e in train_events_all}
+    test_ts = {e['time'] for e in test_events_all}
+    train_ips = {e['ip'] for e in train_events_all if e['ip']}
+    test_ips = {e['ip'] for e in test_events_all if e['ip']}
+    overlap_audit = dict(
+        train_events=len(train_events_all),
+        test_events=len(test_events_all),
+        exact_record_overlap=len(train_rec_keys & test_rec_keys),
+        timestamp_overlap=len(train_ts & test_ts),
+        shared_org_ips=len(train_ips & test_ips),
+        train_time_span=[min(train_ts), max(train_ts)],
+        test_time_span=[min(test_ts), max(test_ts)],
+        note='Training (days 0-2) and evaluation (days 21-25) are strictly time-separated with 0 exact record overlaps and 0 timestamp overlaps. Shared IPs intentionally represent the same organization baseline.',
+    )
 
     return dict(
-        protocol='Independent clean training baseline (seeds 101-103, 5,760 benign events) evaluated on unseen test batches (seeds 201-205) with targeted brute-force and password-spraying sequences.',
+        protocol=f'Time-separated clean training baseline (seeds 101-103, {len(train_events_all):,} benign events, days 0-2) evaluated on unseen future batches (seeds 201-205, days 21-25) with direct per-method timing.',
+        overlap_audit=overlap_audit,
+        train_events=len(train_events_all),
         total_events=total_events,
         total_positives=total_positives,
         total_incidents=total_incidents,
@@ -288,7 +337,6 @@ def timing_benchmark(sizes=(1000, 10000, 25000, 50000)):
     for n in sizes:
         runs = []
         source = samples(size=n)
-        # Pure wall-clock runs (no tracemalloc overhead distorting throughput).
         for _ in range(3):
             t0 = perf_counter()
             events = []
@@ -301,7 +349,6 @@ def timing_benchmark(sizes=(1000, 10000, 25000, 50000)):
             t3 = perf_counter()
             assert len(events) == n
             runs.append(dict(parse_s=round(t1 - t0, 4), detect_s=round(t2 - t1, 4), summary_s=round(t3 - t2, 4), total_s=round(t3 - t0, 4)))
-        # Separate single pass solely for peak Python heap allocation.
         tracemalloc.start()
         mem_events = []
         for j, (name, data) in enumerate(source, 1):
@@ -310,7 +357,6 @@ def timing_benchmark(sizes=(1000, 10000, 25000, 50000)):
         summarize(mem_events, {})
         _, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
-        peak_mib = peak / (1024 * 1024)
         median = statistics.median(r['total_s'] for r in runs)
         out.append(dict(
             events=n,
@@ -318,7 +364,7 @@ def timing_benchmark(sizes=(1000, 10000, 25000, 50000)):
             runs=runs,
             median_s=round(median, 4),
             events_per_second=round(n / median),
-            peak_python_mib=round(peak_mib, 2),
+            peak_python_mib=round(peak / (1024 * 1024), 2),
             threshold=model['threshold'],
             flagged=summary['flagged'],
             stages=['parse', 'sort', 'detect (R1-R6 + IForest v1)', 'summarize (TF-IDF + MMR)'],
@@ -330,8 +376,9 @@ def timing_benchmark(sizes=(1000, 10000, 25000, 50000)):
 if __name__ == '__main__':
     print('Running original baseline study (seeds 31-35)...')
     orig = baseline_study()
-    print('Running independent held-out study (train 101-103, test 201-205)...')
+    print('Running time-separated independent study (train 101-103 days 0-2, test 201-205 days 21-25)...')
     indep = independent_study()
+    print('Overlap audit:', json.dumps(indep['overlap_audit'], indent=2))
     print('Running 4-size performance & memory benchmark (1k, 10k, 25k, 50k)...')
     perf = timing_benchmark((1000, 10000, 25000, 50000))
     payload = dict(
